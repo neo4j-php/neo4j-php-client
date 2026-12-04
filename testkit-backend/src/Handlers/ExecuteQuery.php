@@ -82,18 +82,12 @@ final class ExecuteQuery implements RequestHandlerInterface
         }
         $sessionConfig = $sessionConfig->withAccessMode($accessMode);
 
-        $session = $driver->createSession($sessionConfig);
+        $result = $driver->executeQuery(
+            $request->getCypher(),
+            $request->getParams() ?? [],
+            $sessionConfig,
+        );
 
-        try {
-            $result = $session->executeQuery(
-                $request->getCypher(),
-                $request->getParams() ?? []
-            );
-            $result->preload();
-
-            return new EagerResultResponse($result);
-        } finally {
-            $session->close();
-        }
+        return new EagerResultResponse($result);
     }
 }

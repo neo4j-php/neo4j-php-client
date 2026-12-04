@@ -66,10 +66,6 @@ echo ""
 #    tests.stub.basic_query.test_basic_query.TestBasicQuery.test_5x0_populates_path_element_ids_with_string
 #
 #
-# Excluded: tests whose flow sends RetryableNegative (tx function raises inside
-# execute_read/execute_write), which the backend cannot support without futures.
-#    tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark_using_tx_func \
-#
 # Passing tests (commented out)
 # python3 -m unittest -vvv \
 #
@@ -82,6 +78,7 @@ python3 -m unittest -vvv \
      tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_bookmark_into_next_session \
      tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_write_bookmark_into_write_session \
      tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark \
+     tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark_using_tx_func \
      tests.neo4j.test_bookmarks.TestBookmarks.test_no_bookmark_after_rollback \
      tests.neo4j.test_direct_driver.TestDirectDriver.test_custom_resolver \
      tests.neo4j.test_direct_driver.TestDirectDriver.test_fail_nicely_when_using_http_port \
@@ -106,6 +103,8 @@ python3 -m unittest -vvv \
      tests.neo4j.test_session_run.TestSessionRun.test_simple_query \
      tests.neo4j.test_session_run.TestSessionRun.test_updates_last_bookmark \
      tests.neo4j.test_summary.TestSummary \
+     tests.neo4j.test_tx_func_run.TestTxFuncRun.test_client_exception_rolls_back_change \
+     tests.neo4j.test_tx_func_run.TestTxFuncRun.test_does_not_update_last_bookmark_on_rollback \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_meta_data \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_parameter \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_tx_func_configuration \

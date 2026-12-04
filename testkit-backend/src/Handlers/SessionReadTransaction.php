@@ -13,17 +13,13 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\TestkitBackend\Handlers;
 
-use Laudis\Neo4j\Contracts\SessionInterface;
-use Laudis\Neo4j\Contracts\TransactionInterface;
-use Laudis\Neo4j\Databags\Statement;
-use Laudis\Neo4j\Databags\SummarizedResult;
+use Laudis\Neo4j\Bolt\Session as BoltSession;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
 use Laudis\Neo4j\TestkitBackend\Contracts\RequestHandlerInterface;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
 use Laudis\Neo4j\TestkitBackend\MainRepository;
 use Laudis\Neo4j\TestkitBackend\Requests\SessionReadTransactionRequest;
 use Laudis\Neo4j\TestkitBackend\Responses\RetryableTryResponse;
-use Laudis\Neo4j\Types\CypherList;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -62,37 +58,14 @@ final class SessionReadTransaction implements RequestHandlerInterface
             $config = $config->withMetaData($actualMeta);
         }
 
+        $tx = $session instanceof BoltSession
+            ? $session->beginReadTransaction($config)
+            : $session->beginTransaction(null, $config);
+
         $id = Uuid::v4();
-        $this->repository->addTransaction($id, new class($session, $config) implements TransactionInterface {
-            public function __construct(
-                private readonly SessionInterface $session,
-                private readonly TransactionConfiguration $config,
-            ) {
-            }
-
-            public function run(string $statement, iterable $parameters = []): SummarizedResult
-            {
-                return $this->session->readTransaction(static function (TransactionInterface $tx) use ($statement, $parameters): SummarizedResult {
-                    return $tx->run($statement, $parameters);
-                }, $this->config);
-            }
-
-            public function runStatement(Statement $statement): SummarizedResult
-            {
-                return $this->run($statement->getText(), $statement->getParameters());
-            }
-
-            public function runStatements(iterable $statements): CypherList
-            {
-                $list = [];
-                foreach ($statements as $statement) {
-                    $list[] = $this->runStatement($statement);
-                }
-
-                return new CypherList($list);
-            }
-        });
+        $this->repository->addTransaction($id, $tx);
         $this->repository->bindTransactionToSession($request->getSessionId(), $id);
+        $this->repository->setSessionRetryContext($request->getSessionId(), $config, false);
 
         return new RetryableTryResponse($id);
     }
