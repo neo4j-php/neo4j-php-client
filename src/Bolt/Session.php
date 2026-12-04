@@ -197,8 +197,8 @@ final class Session implements SessionInterface
                     continue;
                 }
 
-                $transaction = null;
                 if ($e->getTitle() === 'NotALeader' || $e->getNeo4jCode() === 'Neo.ClientError.Cluster.NotALeader') {
+                    $transaction = null;
                     if ($this->pool instanceof Neo4jConnectionPool) {
                         $this->pool->clearRoutingTable($this->sessionConfig);
                     }
@@ -206,6 +206,8 @@ final class Session implements SessionInterface
 
                     continue;
                 }
+
+                $this->rollbackTransaction($transaction);
 
                 throw $e;
             } catch (Throwable $e) {
@@ -216,11 +218,28 @@ final class Session implements SessionInterface
                     continue;
                 }
 
+                $this->rollbackTransaction($transaction);
+
                 throw $e;
             }
         }
 
         throw new Exception('Failed to execute transaction', 0, $error);
+    }
+
+    private function rollbackTransaction(?UnmanagedTransactionInterface $transaction): void
+    {
+        if ($transaction === null || $transaction->isFinished()) {
+            return;
+        }
+
+        try {
+            $transaction->rollback();
+        } catch (Throwable $rollbackError) {
+            $this->getLogger()?->log(LogLevel::WARNING, 'Failed to rollback transaction after exception', [
+                'error' => $rollbackError->getMessage(),
+            ]);
+        }
     }
 
     /**
