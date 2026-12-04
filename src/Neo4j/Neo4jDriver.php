@@ -30,6 +30,7 @@ use Laudis\Neo4j\Contracts\SessionInterface;
 use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\ServerInfo;
 use Laudis\Neo4j\Databags\SessionConfiguration;
+use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Exception\ConnectionPoolException;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
@@ -118,6 +119,23 @@ final class Neo4jDriver implements DriverInterface
             $connection->getProtocol(),
             $connection->getServerAgent()
         );
+    }
+
+    /**
+     * @param array<string, mixed> $parameters
+     */
+    public function executeQuery(
+        string $cypher,
+        array $parameters = [],
+        ?SessionConfiguration $config = null,
+    ): SummarizedResult {
+        $session = $this->createSession($config);
+
+        try {
+            return $session->executeQuery($cypher, $parameters);
+        } finally {
+            $session->close();
+        }
     }
 
     public function closeConnections(): void
