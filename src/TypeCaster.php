@@ -132,7 +132,7 @@ final class TypeCaster
      */
     public static function toClass(mixed $value, string $class): object
     {
-        if (is_a($value, $class)) {
+        if ($value instanceof $class) {
             /** @var T */
             return $value;
         }
