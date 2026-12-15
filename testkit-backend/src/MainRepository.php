@@ -23,6 +23,7 @@ use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
+use Laudis\Neo4j\TestkitBackend\Responses\DriverErrorResponse;
 use Laudis\Neo4j\Types\CypherMap;
 use RuntimeException;
 use Symfony\Component\Uid\Uuid;
@@ -56,6 +57,12 @@ final class MainRepository
 
     /** @var array<string, bool> */
     private array $sessionRetryWrite = [];
+
+    /** @var array<string, int> Failed attempts of the managed transaction currently running on a session. */
+    private array $sessionRetryAttempts = [];
+
+    /** @var array<string, DriverErrorResponse> Every driver error sent to TestKit, by the id TestKit echoes back in RetryableNegative. */
+    private array $driverErrors = [];
 
     /**
      * Count of {@see Iterator::next()} calls owed before the next read: one per record already returned
@@ -250,6 +257,32 @@ final class MainRepository
         $key = $sessionId->toRfc4122();
         $this->sessionRetryConfigs[$key] = $config;
         $this->sessionRetryWrite[$key] = $write;
+    }
+
+    /**
+     * Registers a failed attempt of the managed transaction running on the session and returns the total so far.
+     */
+    public function incrementSessionRetryAttempts(Uuid $sessionId): int
+    {
+        $key = $sessionId->toRfc4122();
+        $this->sessionRetryAttempts[$key] = ($this->sessionRetryAttempts[$key] ?? 0) + 1;
+
+        return $this->sessionRetryAttempts[$key];
+    }
+
+    public function resetSessionRetryAttempts(Uuid $sessionId): void
+    {
+        unset($this->sessionRetryAttempts[$sessionId->toRfc4122()]);
+    }
+
+    public function addDriverError(DriverErrorResponse $error): void
+    {
+        $this->driverErrors[$error->getId()->toRfc4122()] = $error;
+    }
+
+    public function tryGetDriverError(Uuid $id): ?DriverErrorResponse
+    {
+        return $this->driverErrors[$id->toRfc4122()] ?? null;
     }
 
     public function getSessionRetryConfig(Uuid $sessionId): ?TransactionConfiguration

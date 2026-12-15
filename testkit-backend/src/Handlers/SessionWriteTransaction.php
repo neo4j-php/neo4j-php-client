@@ -13,12 +13,15 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\TestkitBackend\Handlers;
 
+use function get_debug_type;
+
 use Laudis\Neo4j\Bolt\Session as BoltSession;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
 use Laudis\Neo4j\TestkitBackend\Contracts\RequestHandlerInterface;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
 use Laudis\Neo4j\TestkitBackend\MainRepository;
 use Laudis\Neo4j\TestkitBackend\Requests\SessionWriteTransactionRequest;
+use Laudis\Neo4j\TestkitBackend\Responses\BackendErrorResponse;
 use Laudis\Neo4j\TestkitBackend\Responses\RetryableTryResponse;
 use Symfony\Component\Uid\Uuid;
 
@@ -58,14 +61,17 @@ final class SessionWriteTransaction implements RequestHandlerInterface
             $config = $config->withMetaData($actualMeta);
         }
 
-        $tx = $session instanceof BoltSession
-            ? $session->beginWriteTransaction($config)
-            : $session->beginTransaction(null, $config);
+        if (!$session instanceof BoltSession) {
+            return new BackendErrorResponse('Managed transactions require a Bolt session, got '.get_debug_type($session));
+        }
+
+        $tx = $session->beginWriteTransaction($config);
 
         $id = Uuid::v4();
         $this->repository->addTransaction($id, $tx);
         $this->repository->bindTransactionToSession($request->getSessionId(), $id);
         $this->repository->setSessionRetryContext($request->getSessionId(), $config, true);
+        $this->repository->resetSessionRetryAttempts($request->getSessionId());
 
         return new RetryableTryResponse($id);
     }

@@ -13,16 +13,18 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\TestkitBackend\Handlers;
 
+use function get_debug_type;
+
 use Laudis\Neo4j\Bolt\Session as BoltSession;
+use Laudis\Neo4j\Bolt\TransactionRetryPolicy;
 use Laudis\Neo4j\Contracts\UnmanagedTransactionInterface;
-use Laudis\Neo4j\Databags\Neo4jError;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
 use Laudis\Neo4j\Exception\Neo4jException;
-use Laudis\Neo4j\Exception\TransactionException;
 use Laudis\Neo4j\TestkitBackend\Contracts\RequestHandlerInterface;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
 use Laudis\Neo4j\TestkitBackend\MainRepository;
 use Laudis\Neo4j\TestkitBackend\Requests\RetryableNegativeRequest;
+use Laudis\Neo4j\TestkitBackend\Responses\BackendErrorResponse;
 use Laudis\Neo4j\TestkitBackend\Responses\DriverErrorResponse;
 use Laudis\Neo4j\TestkitBackend\Responses\FrontendErrorResponse;
 use Laudis\Neo4j\TestkitBackend\Responses\RetryableTryResponse;
@@ -34,6 +36,12 @@ use Throwable;
  */
 final class RetryableNegative implements RequestHandlerInterface
 {
+    /**
+     * Connection failures surface in the backend as a Neo4jException carrying this code,
+     * which Session::retry() itself would not retry, but a TestKit retry has to.
+     */
+    private const CONNECTION_ERROR_CODE = 'Neo.ClientError.General.ConnectionError';
+
     public function __construct(
         private readonly MainRepository $repository,
     ) {
@@ -48,51 +56,75 @@ final class RetryableNegative implements RequestHandlerInterface
         $transactionId = $this->repository->tryGetTsxIdFromSession($sessionId);
         $errorId = $request->getErrorId();
 
-        if ($errorId instanceof Uuid) {
-            $recorded = $this->repository->tryGetRecords($errorId);
-            if ($recorded instanceof DriverErrorResponse) {
-                $exception = $recorded->getException();
-                if ($this->isRetryableError($exception)) {
-                    // For TransientError, BoltUnmanagedTransaction::prepareForRetry() already
-                    // reset the connection and transaction state for reuse on the same connection.
-                    if (
-                        $transactionId !== null
-                        && $exception instanceof Neo4jException
-                        && $exception->getClassification() === 'TransientError'
-                    ) {
-                        return new RetryableTryResponse($transactionId);
-                    }
-
-                    // For connection/routing errors, discard the broken transaction without rollback
-                    // and open a fresh one.
-                    if ($transactionId !== null) {
-                        $this->repository->detachTransactionFromSession($sessionId);
-                        $this->repository->removeTransaction($transactionId);
-                    }
-
-                    return $this->startRetryTransaction($sessionId);
-                }
-
-                $this->rollbackAndCleanup($sessionId, $transactionId);
-
-                return $recorded;
-            }
-        }
-
-        $this->rollbackAndCleanup($sessionId, $transactionId);
-
+        // An empty error id means the error came from the client code, not from the driver.
         if ($errorId === '') {
+            $this->giveUp($sessionId, $transactionId);
+
             return new FrontendErrorResponse('Client error');
         }
 
-        return new DriverErrorResponse(
-            $errorId instanceof Uuid ? $errorId : Uuid::v4(),
-            new Neo4jException([Neo4jError::fromMessageAndCode('Neo.ClientError.General', 'Transaction failed')]),
-        );
+        $error = $errorId instanceof Uuid ? $this->repository->tryGetDriverError($errorId) : null;
+        if ($error === null) {
+            $this->giveUp($sessionId, $transactionId);
+
+            return new BackendErrorResponse('No driver error was recorded for error id '.($errorId instanceof Uuid ? $errorId->toRfc4122() : (string) $errorId));
+        }
+
+        if ($this->shouldRetry($error)) {
+            return $this->retry($sessionId, $transactionId, $error);
+        }
+
+        $this->giveUp($sessionId, $transactionId);
+
+        return $error;
     }
 
-    private function rollbackAndCleanup(Uuid $sessionId, ?Uuid $transactionId): void
+    private function shouldRetry(DriverErrorResponse $error): bool
     {
+        $exception = $error->getException();
+
+        return TransactionRetryPolicy::isRetryable($exception)
+            || ($exception instanceof Neo4jException && $exception->getNeo4jCode() === self::CONNECTION_ERROR_CODE);
+    }
+
+    private function retry(Uuid $sessionId, ?Uuid $transactionId, DriverErrorResponse $error): TestkitResponseInterface
+    {
+        // Same attempt limit as Session::retry(), so a persistent error cannot loop forever.
+        if ($this->repository->incrementSessionRetryAttempts($sessionId) >= TransactionRetryPolicy::MAX_ATTEMPTS) {
+            $this->giveUp($sessionId, $transactionId);
+
+            return $error;
+        }
+
+        $exception = $error->getException();
+
+        // For a TransientError, BoltUnmanagedTransaction::prepareForRetry() already reset
+        // the connection and transaction state, so it can be reused as it is.
+        if (
+            $transactionId !== null
+            && $exception instanceof Neo4jException
+            && TransactionRetryPolicy::isTransientError($exception)
+        ) {
+            return new RetryableTryResponse($transactionId);
+        }
+
+        // For connection and routing errors the transaction is broken: drop it without
+        // rolling back and open a fresh one.
+        if ($transactionId !== null) {
+            $this->repository->detachTransactionFromSession($sessionId);
+            $this->repository->removeTransaction($transactionId);
+        }
+
+        return $this->startRetryTransaction($sessionId);
+    }
+
+    /**
+     * Stops retrying: rolls back the open transaction (if any) and forgets the retry state.
+     */
+    private function giveUp(Uuid $sessionId, ?Uuid $transactionId): void
+    {
+        $this->repository->resetSessionRetryAttempts($sessionId);
+
         if ($transactionId === null) {
             return;
         }
@@ -102,7 +134,7 @@ final class RetryableNegative implements RequestHandlerInterface
             try {
                 $tsx->rollback();
             } catch (Throwable) {
-                // Preserve original error
+                // Preserve the original error
             }
         }
 
@@ -110,43 +142,17 @@ final class RetryableNegative implements RequestHandlerInterface
         $this->repository->removeTransaction($transactionId);
     }
 
-    private function isRetryableError(Neo4jException|TransactionException $e): bool
-    {
-        if ($e instanceof Neo4jException) {
-            if ($e->getClassification() === 'TransientError') {
-                return true;
-            }
-
-            $code = $e->getNeo4jCode();
-            if ($code === 'Neo.ClientError.Cluster.NotALeader' || $code === 'Neo.ClientError.General.ConnectionError') {
-                return true;
-            }
-        }
-
-        $message = strtolower($e->getMessage());
-
-        return str_contains($message, 'interrupted system call')
-            || str_contains($message, 'broken pipe')
-            || str_contains($message, 'connection reset')
-            || str_contains($message, 'connection timeout')
-            || str_contains($message, 'connection closed')
-            || str_contains($message, 'connection refused')
-            || str_contains($message, 'i/o error');
-    }
-
-    private function startRetryTransaction(Uuid $sessionId): RetryableTryResponse
+    private function startRetryTransaction(Uuid $sessionId): TestkitResponseInterface
     {
         $session = $this->repository->getSession($sessionId);
-        $config = $this->repository->getSessionRetryConfig($sessionId) ?? TransactionConfiguration::default();
-        $isWrite = $this->repository->isSessionRetryWrite($sessionId);
-
-        if ($session instanceof BoltSession) {
-            $tx = $isWrite
-                ? $session->beginWriteTransaction($config)
-                : $session->beginReadTransaction($config);
-        } else {
-            $tx = $session->beginTransaction(null, $config);
+        if (!$session instanceof BoltSession) {
+            return new BackendErrorResponse('Managed transactions require a Bolt session, got '.get_debug_type($session));
         }
+
+        $config = $this->repository->getSessionRetryConfig($sessionId) ?? TransactionConfiguration::default();
+        $tx = $this->repository->isSessionRetryWrite($sessionId)
+            ? $session->beginWriteTransaction($config)
+            : $session->beginReadTransaction($config);
 
         $newId = Uuid::v4();
         $this->repository->addTransaction($newId, $tx);

@@ -70,6 +70,7 @@ final class RetryablePositive implements RequestHandlerInterface
 
         $this->repository->detachTransactionFromSession($sessionId);
         $this->repository->removeTransaction($transactionId);
+        $this->repository->resetSessionRetryAttempts($sessionId);
 
         return new RetryableDoneResponse();
     }
