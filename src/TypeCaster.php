@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j;
 
-use function is_a;
 use function is_iterable;
 use function is_numeric;
 use function is_scalar;
@@ -132,7 +131,7 @@ final class TypeCaster
      */
     public static function toClass(mixed $value, string $class): object
     {
-        if (is_a($value, $class)) {
+        if ($value instanceof $class) {
             /** @var T */
             return $value;
         }

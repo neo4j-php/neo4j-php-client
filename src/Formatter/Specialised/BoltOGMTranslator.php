@@ -378,7 +378,7 @@ final class BoltOGMTranslator
         $type = get_debug_type($value);
         foreach ($this->rawToTypes as $class => $formatter) {
             /** @psalm-suppress ArgumentTypeCoercion */
-            if ($type === $class || is_a($value, $class)) {
+            if ($type === $class || $value instanceof $class) {
                 return $formatter($value);
             }
         }
