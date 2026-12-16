@@ -26,6 +26,7 @@ use JsonException;
 use Laudis\Neo4j\TestkitBackend\Contracts\RequestHandlerInterface;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
 use Laudis\Neo4j\TestkitBackend\Responses\BackendErrorResponse;
+use Laudis\Neo4j\TestkitBackend\Responses\DriverErrorResponse;
 
 use const PHP_EOL;
 
@@ -108,7 +109,21 @@ final class Backend
     private function sendHandlerResponse(?TestkitResponseInterface $response): void
     {
         if ($response !== null) {
+            $this->recordDriverError($response);
             $this->properSendoff($response);
+        }
+    }
+
+    /**
+     * TestKit echoes the id of a driver error back in RetryableNegative, so the backend has to remember every error it sends.
+     */
+    private function recordDriverError(TestkitResponseInterface $response): void
+    {
+        if ($response instanceof DriverErrorResponse) {
+            $repository = $this->container->get(MainRepository::class);
+            if ($repository instanceof MainRepository) {
+                $repository->addDriverError($response);
+            }
         }
     }
 

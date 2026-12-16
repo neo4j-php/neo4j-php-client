@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\Bolt;
 
-use Bolt\error\ConnectException as BoltConnectException;
 use Exception;
 use Laudis\Neo4j\Common\GeneratorHelper;
 use Laudis\Neo4j\Common\Neo4jLogger;
@@ -176,7 +175,7 @@ final class Session implements SessionInterface
         TelemetryAPIEnum $telemetryApi,
     ) {
         $transaction = null;
-        $maxRetries = 3;
+        $maxRetries = TransactionRetryPolicy::MAX_ATTEMPTS;
         $error = null;
         while ($maxRetries > 0) {
             --$maxRetries;
@@ -190,15 +189,15 @@ final class Session implements SessionInterface
 
                 return $tbr;
             } catch (Neo4jException $e) {
-                if ($e->getClassification() === 'TransientError' && $transaction instanceof BoltUnmanagedTransaction) {
+                if (TransactionRetryPolicy::isTransientError($e) && $transaction instanceof BoltUnmanagedTransaction) {
                     usleep(100_000); // transient errors mean we have to retry later. For now we wait 100 ms, later we'll make this configurable, non-blocking
                     $error = $e;
 
                     continue;
                 }
 
-                $transaction = null;
-                if ($e->getTitle() === 'NotALeader' || $e->getNeo4jCode() === 'Neo.ClientError.Cluster.NotALeader') {
+                if (TransactionRetryPolicy::isNotALeader($e)) {
+                    $transaction = null;
                     if ($this->pool instanceof Neo4jConnectionPool) {
                         $this->pool->clearRoutingTable($this->sessionConfig);
                     }
@@ -207,14 +206,18 @@ final class Session implements SessionInterface
                     continue;
                 }
 
+                $this->rollbackTransaction($transaction);
+
                 throw $e;
             } catch (Throwable $e) {
-                if ($this->isConnectionError($e)) {
+                if (TransactionRetryPolicy::isConnectionError($e)) {
                     $transaction = null;
                     $error = $e;
 
                     continue;
                 }
+
+                $this->rollbackTransaction($transaction);
 
                 throw $e;
             }
@@ -223,25 +226,19 @@ final class Session implements SessionInterface
         throw new Exception('Failed to execute transaction', 0, $error);
     }
 
-    /**
-     * Check if the exception is a connection-related error (network/socket/timeout).
-     * NotALeader is a routing error, not a connection error - the connection is fine.
-     */
-    private function isConnectionError(Throwable $e): bool
+    private function rollbackTransaction(?UnmanagedTransactionInterface $transaction): void
     {
-        if ($e instanceof BoltConnectException) {
-            return true;
+        if ($transaction === null || $transaction->isFinished()) {
+            return;
         }
 
-        $message = strtolower($e->getMessage());
-
-        return str_contains($message, 'interrupted system call')
-            || str_contains($message, 'broken pipe')
-            || str_contains($message, 'connection reset')
-            || str_contains($message, 'connection timeout')
-            || str_contains($message, 'connection closed')
-            || str_contains($message, 'connection refused')
-            || str_contains($message, 'i/o error');
+        try {
+            $transaction->rollback();
+        } catch (Throwable $rollbackError) {
+            $this->getLogger()?->log(LogLevel::WARNING, 'Failed to rollback transaction after exception', [
+                'error' => $rollbackError->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -305,7 +302,7 @@ final class Session implements SessionInterface
                 }
                 $this->handleStatementRetry($retries, $maxRetries, $e);
             } catch (Throwable $e) {
-                if (!$this->isConnectionError($e)) {
+                if (!TransactionRetryPolicy::isConnectionError($e)) {
                     throw $e;
                 }
                 $this->handleStatementRetry($retries, $maxRetries, $e);

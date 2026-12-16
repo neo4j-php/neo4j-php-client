@@ -32,6 +32,11 @@ final class DriverErrorResponse implements TestkitResponseInterface
         $this->exception = $exception;
     }
 
+    public function getId(): Uuid
+    {
+        return $this->id;
+    }
+
     public function getException(): Neo4jException|TransactionException
     {
         return $this->exception;
