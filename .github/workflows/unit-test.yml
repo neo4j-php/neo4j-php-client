@@ -40,6 +40,8 @@ jobs:
         with:
           configuration: phpunit.xml.dist
           php_version: ${{ matrix.php }}
+          # php-actions builds a minimal PHP image; mbstring is required by PHPUnit.
+          php_extensions: mbstring
           memory_limit: 1024M
           version: 10
           testsuite: Unit

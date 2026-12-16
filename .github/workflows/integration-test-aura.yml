@@ -15,18 +15,29 @@ jobs:
     runs-on: ubuntu-latest
     name: "Running on all provided Aura instances"
     steps:
-      # Fork PRs do not receive repo secrets; skip instead of failing with an empty CONNECTION.
+      # Fork PRs do not receive repo secrets. Skip only then; still fail on the
+      # original repo (or same-repo PRs / main pushes) if AURA_PRO is missing.
       - name: Check Aura credentials
         id: aura
         env:
           AURA_PRO: ${{ secrets.AURA_PRO }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [ -z "$AURA_PRO" ]; then
+          if [ -n "$AURA_PRO" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPOSITORY" ]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::AURA_PRO secret is empty; skipping Aura integration tests (expected for fork PRs)."
-          else
-            echo "available=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          echo "::error::AURA_PRO secret is required on ${REPOSITORY} but is empty."
+          exit 1
 
       - uses: actions/checkout@v7
         if: steps.aura.outputs.available == 'true'
