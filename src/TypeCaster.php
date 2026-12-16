@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j;
 
-use function is_a;
 use function is_iterable;
 use function is_numeric;
 use function is_scalar;
