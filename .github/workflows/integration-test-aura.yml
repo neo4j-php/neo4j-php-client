@@ -15,12 +15,28 @@ jobs:
     runs-on: ubuntu-latest
     name: "Running on all provided Aura instances"
     steps:
+      # Fork PRs do not receive repo secrets; skip instead of failing with an empty CONNECTION.
+      - name: Check Aura credentials
+        id: aura
+        env:
+          AURA_PRO: ${{ secrets.AURA_PRO }}
+        run: |
+          if [ -z "$AURA_PRO" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::AURA_PRO secret is empty; skipping Aura integration tests (expected for fork PRs)."
+          else
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v7
+        if: steps.aura.outputs.available == 'true'
 
       - name: Set up Docker Buildx
+        if: steps.aura.outputs.available == 'true'
         uses: docker/setup-buildx-action@v2
 
       - name: Build & cache client image
+        if: steps.aura.outputs.available == 'true'
         uses: docker/build-push-action@v3
         with:
           context: .
@@ -33,12 +49,16 @@ jobs:
           tags: integration-client:8.1.31
 
       - name: Populate .env
+        if: steps.aura.outputs.available == 'true'
+        env:
+          AURA_PRO: ${{ secrets.AURA_PRO }}
         run: |
           echo "PHP_VERSION=8.1.31" > .env
-          echo "CONNECTION=\"${{ secrets.AURA_PRO }}\"" >> .env
+          echo "CONNECTION=\"${AURA_PRO}\"" >> .env
           echo "CI=true" >> .env
 
       - name: Cache PHP deps
+        if: steps.aura.outputs.available == 'true'
         id: cache-php-deps
         uses: actions/cache@v4
         with:
@@ -48,8 +68,9 @@ jobs:
             ${{ runner.os }}-php-8.1.31-
 
       - name: Install PHP deps
-        if: steps.cache-php-deps.outputs.cache-hit != 'true'
+        if: steps.aura.outputs.available == 'true' && steps.cache-php-deps.outputs.cache-hit != 'true'
         run: docker compose run --rm client composer install
 
       - name: Run tests
+        if: steps.aura.outputs.available == 'true'
         run: docker compose run --rm client ./vendor/bin/phpunit -c phpunit.xml.dist --testsuite Integration --teamcity
