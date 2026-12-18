@@ -45,7 +45,7 @@ final class BoltFactoryTest extends TestCase
 
         $protocolFactory = $this->createMock(ProtocolFactory::class);
         $protocolFactory->method('createProtocol')
-            ->willReturnCallback(static function (IConnection $connection) {
+            ->willReturnCallback(static function (IConnection $connection): V5 {
                 $protocol = new V5($connection);
                 $protocol->serverState = ServerState::READY;
 

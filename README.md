@@ -15,6 +15,7 @@
 - Validated with [testkit](https://github.com/neo4j-drivers/testkit)
 - Fully typed with [psalm](https://psalm.dev/)
 - Bolt and Neo4j (auto-routed) drivers available
+- Verified Bolt compatibility with [Relate](https://relatedb.ai/) (in-memory graph database)
 
 ## See the driver in action
 
@@ -230,10 +231,13 @@ Cypher values and types map to these php types and classes:
 | Relationship   | `\Laudis\Neo4j\Types\Relationship`            |
 | Path           | `\Laudis\Neo4j\Types\Path`                    |
 | Vector         | `\Laudis\Neo4j\Types\Vector` ***              |
+| UUID           | * `\Laudis\Neo4j\Types\Uuid` ****             |
 
 (*) These items can also be used as parameters in the bolt protocol and will automatically be converted by the driver, so they can be used in Cypher.
 
 (***) Vector (e.g. embedding) is only produced when decoding results from the server; it is not supported as a query parameter.
+
+(****) UUID is a Bolt 6.1 value. A query parameter of this type requires a Bolt 6.1 connection.
 
 Besides these examples, `\DateTimeInterface` will map to `DateTimeZoneId` in Cypher. An empty or list-type `array` will be converted to a cypher `List`, and an `associative array` will be converted to a `map`.
 
@@ -268,7 +272,7 @@ $client->run('MATCH (x) WHERE x.slug in $listOrMap RETURN x', ['listOrMap' => []
 |----------------------|----------------|
 | Authentication       | Yes            |
 | Transactions         | Yes            |
-| Bolt Protocol        | Yes            |
+| Bolt Protocol        | Yes, 4.4 through 6.1 |
 | Cluster              | Yes            |
 | Aura                 | Yes            |
 | Jolt Protocol        | Yes            |
@@ -418,6 +422,7 @@ A driver, session and transaction can be configured using configuration objects.
 | access mode       | session     | The default mode when accessing the server.                                      | `SessionConfiguration`     |
 | bookmarks         | session     | The bookmarks used in the session. (experimental)                                | `SessionConfiguration`     |
 | bookmarks enabled | session     | Whether bookmarks are tracked and sent. Defaults to `true`. `false` drops causal consistency. | `SessionConfiguration`     |
+| bookmark manager  | session     | Shared bookmark manager for causal consistency across sessions.                  | `SessionConfiguration`     |
 | metadata          | transaction | The metadata used during the transaction. (experimental)                         | `TransactionConfiguration` |
 | timeout           | transaction | The maximum amount of time before timing out.                                    | `TransactionConfiguration` |
 
@@ -460,6 +465,49 @@ $tsx->run('SOME REALLY LONG MANAGEMENT QUERY');
 $tsx->commit();
 ```
 
+### Bookmark manager
+
+Use a bookmark manager when several sessions should share causal consistency (for example workers that hand work between sessions, or TestKit-style supplier/consumer hooks).
+
+```php
+use Laudis\Neo4j\BookmarkManagers;
+use Laudis\Neo4j\Databags\Bookmark;
+use Laudis\Neo4j\Databags\BookmarkManagerConfig;
+use Laudis\Neo4j\Databags\SessionConfiguration;
+
+$manager = BookmarkManagers::defaultManager(
+    BookmarkManagerConfig::default()
+        ->withInitialBookmarks([new Bookmark(['neo4j:bookmark:v1:tx42'])])
+        // Optional: notify your app when the managed set changes
+        ->withBookmarksConsumer(static function (array $bookmarks): void {
+            // persist / log bookmark strings from Bookmark::values()
+        })
+        // Optional: merge external bookmarks before each send
+        ->withBookmarksSupplier(static function (): array {
+            return []; // list of Bookmark
+        })
+);
+
+$session = $driver->createSession(
+    SessionConfiguration::default()->withBookmarkManager($manager)
+);
+```
+
+The same manager instance can be passed to multiple sessions. The driver updates it after successful commits and sends the managed bookmarks on `BEGIN` / auto-commit `RUN`, and on cluster `ROUTE` rediscovery.
+
+`BookmarkManagers::defaultManager()` is not concurrency-safe. Sharing one manager across concurrent fibers, workers, or threads needs your own locking (or a custom `BookmarkManagerInterface`).
+
+You can also set it as the client default:
+
+```php
+$client = ClientBuilder::create()
+    ->withDriver('default', 'neo4j://user:password@localhost')
+    ->withDefaultSessionConfiguration(
+        SessionConfiguration::default()->withBookmarkManager($manager)
+    )
+    ->build();
+```
+
 ### Disabling bookmarks
 
 Bookmarks stay enabled unless you turn them off. While they are enabled, the driver sends the session bookmark to Neo4j and stores the bookmark returned after each committed query. That is the client's bookmark-based causal consistency guarantee.
@@ -492,3 +540,51 @@ vendor/bin/phpunit --testsuite Unit --filter 'SessionConfigurationTest|BookmarkH
 CONNECTION='neo4j://neo4j:testtest@localhost:7687' vendor/bin/phpunit --filter BookmarkConfigurationIntegrationTest
 CONNECTION='neo4j+s://user:password@xxxx.databases.neo4j.io' vendor/bin/phpunit --filter BookmarkConfigurationIntegrationTest
 ```
+
+## Relate compatibility
+
+[Relate](https://relatedb.ai/) is an embedded / in-memory graph database that can serve Neo4j's Bolt protocol. This client has a dedicated PHPUnit suite (`--testsuite Relate`) that verifies Bolt connectivity against Relate.
+
+Compatibility claimed here is limited to what those tests cover: Bolt connection and protocol negotiation (4.4 or 5.4), basic Cypher reads/writes, nodes and relationships, result records, explicit transactions (BEGIN / COMMIT / ROLLBACK), basic authentication, and session cleanup.
+
+### Start Relate with Bolt
+
+Install the Relate CLI (see [Relate install docs](https://relatedb.ai/docs/get-started/install/)), then serve a store over Bolt:
+
+```bash
+export RELATE_AUTH='relate:testtest'
+relate serve --database :memory: --bolt 7687 --host 127.0.0.1 --auth "$RELATE_AUTH"
+```
+
+For a durable store, replace `:memory:` with a path such as `./graph.rl`.
+
+### Connect with this client
+
+```php
+use Laudis\Neo4j\ClientBuilder;
+
+$client = ClientBuilder::create()
+    ->withDriver('relate', 'bolt://relate:testtest@127.0.0.1:7687')
+    ->withDefaultDriver('relate')
+    ->build();
+
+$result = $client->run('RETURN 1 AS one');
+echo $result->first()->get('one'); // 1
+```
+
+Run the Relate suite locally:
+
+```bash
+CONNECTION='bolt://relate:testtest@127.0.0.1:7687' vendor/bin/phpunit --testsuite Relate
+```
+
+### Verified limitations
+
+Relate is not a Neo4j server. Notable differences that affect drivers:
+
+- Bolt versions **4.4 and 5.4 only** (no TLS / `bolt+s` on Relate itself)
+- Basic authentication only (or `--auth none`)
+- Relate's own Cypher dialect (no APOC/GDS; fixed namespaces `neo4j` / `system`)
+- Single process / single store — no clustering
+
+Do not run the Neo4j `Integration` testsuite against Relate; use `--testsuite Relate` instead.

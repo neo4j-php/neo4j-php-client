@@ -11,7 +11,7 @@ jobs:
     name: "Lint & Analyse"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Setup the correct PHP version globally
       - name: Setup PHP

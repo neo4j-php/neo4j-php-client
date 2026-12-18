@@ -21,7 +21,6 @@ use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\Databags\Statement;
 use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
-use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Enum\TransactionState;
 use Laudis\Neo4j\Exception\Neo4jException;
 use Laudis\Neo4j\Exception\TransactionException;
@@ -180,12 +179,14 @@ final class BoltUnmanagedTransaction implements UnmanagedTransactionInterface
         $this->ensureBeginSent();
 
         try {
+            // Explicit transactions send db/bookmarks/metadata on BEGIN only.
+            // Auto-commit (session.run) sends them on RUN.
             $meta = $this->connection->run(
                 $statement->getText(),
                 $parameters->toArray(),
                 $this->isInstantTransaction ? $this->database : null,
-                $this->tsxConfig->getTimeout(),
-                $this->isInstantTransaction ? $this->bookmarkHolder : null, // let the begin transaction pass the bookmarks if it is a managed transaction
+                $this->isInstantTransaction ? $this->tsxConfig->getTimeout() : null,
+                $this->isInstantTransaction ? $this->bookmarkHolder : null,
                 null, // mode is never sent in RUN messages - it comes from session configuration
                 $this->isInstantTransaction ? $this->tsxConfig->getMetaData() : null,
                 $this->telemetryApi,
@@ -264,25 +265,12 @@ final class BoltUnmanagedTransaction implements UnmanagedTransactionInterface
                 $this->tsxConfig->getTimeout(),
                 $this->bookmarkHolder,
                 $this->tsxConfig->getMetaData(),
-                $this->beginAccessMode(),
+                $this->config->getAccessMode(),
             );
             $this->beginSent = true;
         } catch (Throwable $e) {
             $this->terminateOrRetry($e);
         }
-    }
-
-    /**
-     * Write is the Bolt default, so it is omitted. Read transactions must send mode "r".
-     */
-    private function beginAccessMode(): ?AccessMode
-    {
-        $mode = $this->config->getAccessMode();
-        if ($mode === null || AccessMode::WRITE() === $mode) {
-            return null;
-        }
-
-        return $mode;
     }
 
     private function isTransientError(Throwable $e): bool

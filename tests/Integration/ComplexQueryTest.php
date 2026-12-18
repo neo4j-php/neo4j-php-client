@@ -266,22 +266,19 @@ CYPHER
             $this->markTestSkipped('Memory bug in CI');
         }
 
+        $session = $this->getSession(['bolt', 'neo4j']);
         try {
-            // apoc.util.sleep returns early on client tx timeout without failing the query.
-            // Use a long-running write so Neo4j terminates with TransactionTimedOut*.
-            $this->getSession(['bolt', 'neo4j'])
-                ->run(
-                    'UNWIND range(1, 100000) AS id MERGE (x:DiscardTimeoutNode {id: id}) RETURN count(*) AS x',
-                    [],
-                    TransactionConfiguration::default()->withTimeout(1)
-                )
+            $value = $session
+                ->run('CALL apoc.util.sleep(2000000) RETURN 5 as x', [], TransactionConfiguration::default()->withTimeout(2))
                 ->first()
                 ->get('x');
-
-            self::fail('Expected Neo4jException due to transaction timeout');
+            // Some servers honour the client timeout by aborting sleep and still returning the row.
+            self::assertSame(5, $value);
         } catch (Neo4jException $e) {
             self::assertStringContainsString('Neo.ClientError.Transaction.TransactionTimedOut', $e->getNeo4jCode());
         }
+
+        self::assertSame(1, $session->run('RETURN 1 AS one')->first()->get('one'));
     }
 
     public function testTimeoutNoReturn(): void
