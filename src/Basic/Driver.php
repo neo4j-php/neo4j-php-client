@@ -18,6 +18,7 @@ use Laudis\Neo4j\Contracts\DriverInterface;
 use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\ServerInfo;
 use Laudis\Neo4j\Databags\SessionConfiguration;
+use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\DriverFactory;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Psr\Http\Message\UriInterface;
@@ -55,6 +56,17 @@ final class Driver implements DriverInterface
         $driver = DriverFactory::create($uri, $configuration, $authenticate, SummarizedResultFormatter::create());
 
         return new self($driver);
+    }
+
+    /**
+     * @param array<string, mixed> $parameters
+     */
+    public function executeQuery(
+        string $cypher,
+        array $parameters = [],
+        ?SessionConfiguration $config = null,
+    ): SummarizedResult {
+        return $this->driver->executeQuery($cypher, $parameters, $config);
     }
 
     public function closeConnections(): void

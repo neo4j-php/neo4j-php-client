@@ -15,7 +15,7 @@ jobs:
     name: "Running on PHP ${{ matrix.php }} in a Neo4j 4.4 cluster"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Restore Neo4j Image Cache if it exists
         id: cache-docker-neo4j

@@ -125,7 +125,7 @@ final class Client implements ClientInterface
             try {
                 $driver = $this->driverSetups->getDriver($this->defaultSessionConfiguration, $alias);
 
-                $driverHash = spl_object_hash($driver);
+                $driverHash = spl_object_id($driver);
                 if (in_array($driverHash, $attemptedDrivers, true)) {
                     throw $lastException ?? new ConnectionPoolException('No available drivers');
                 }

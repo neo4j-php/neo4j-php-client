@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\Neo4j;
 
-use Bolt\enum\Signature;
 use Bolt\error\ConnectException;
 
 use function count;
@@ -22,6 +21,7 @@ use Exception;
 use Generator;
 
 use function implode;
+use function is_string;
 
 use Laudis\Neo4j\Bolt\BoltConnection;
 use Laudis\Neo4j\Bolt\ConnectionPool;
@@ -41,7 +41,6 @@ use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Enum\RoutingRoles;
-use Laudis\Neo4j\Exception\Neo4jException;
 use Psr\Http\Message\UriInterface;
 use Psr\Log\LogLevel;
 use Psr\SimpleCache\CacheInterface;
@@ -78,6 +77,7 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
         private readonly AddressResolverInterface $resolver,
         private readonly ?Neo4jLogger $logger,
         private readonly float $acquireConnectionTimeout,
+        private readonly ?float $connectionLivenessCheckTimeout = null,
     ) {
     }
 
@@ -90,7 +90,7 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
     ): self {
         return new self(
             $semaphore,
-            BoltFactory::create($conf->getLogger()),
+            BoltFactory::create($conf->getLogger(), null, $conf->getClock()),
             new ConnectionRequestData(
                 $uri->getHost(),
                 $uri,
@@ -103,7 +103,8 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
             Cache::getInstance(),
             $resolver,
             $conf->getLogger(),
-            $conf->getAcquireConnectionTimeout()
+            $conf->getAcquireConnectionTimeout(),
+            $conf->getConnectionLivenessCheckTimeout(),
         );
     }
 
@@ -121,7 +122,14 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
 
         $key = $this->createKey($data);
         if (!array_key_exists($key, self::$pools)) {
-            self::$pools[$key] = new ConnectionPool($this->semaphore, $this->factory, $data, $this->logger, $this->acquireConnectionTimeout);
+            self::$pools[$key] = new ConnectionPool(
+                $this->semaphore,
+                $this->factory,
+                $data,
+                $this->logger,
+                $this->acquireConnectionTimeout,
+                $this->connectionLivenessCheckTimeout,
+            );
         }
 
         return self::$pools[$key];
@@ -142,8 +150,16 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
 
         $latestError = null;
 
-        if ($table == null) {
-            $this->getLogger()?->log(LogLevel::DEBUG, 'Routing table not found in cache, fetching new routing table');
+        // Fetch when there is no cached table, or when the session has not named a
+        // database yet (home-database resolution). Session pins the resolved name after
+        // the first acquire, so later acquires in that session reuse the cache. A new
+        // session with database === null still contacts the router: that refreshes home
+        // DB (e.g. after re-auth) and runs the pool liveness probe (RESET) on the router
+        // connection — required by TestKit TestLivenessCheckRouting.
+        if ($table === null || $config->getDatabase() === null) {
+            $this->getLogger()?->log(LogLevel::DEBUG, 'Fetching routing table', [
+                'database' => $config->getDatabase(),
+            ]);
 
             $addresses = $this->getAddresses($this->data->getUri()->getHost());
             foreach ($addresses as $address) {
@@ -159,11 +175,18 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
                      *
                      * @psalm-suppress UnnecessaryVarAnnotation
                      */
-                    $connection = GeneratorHelper::getReturnFromGenerator($pool->acquire($config));
+                    // Acquire with a database-agnostic config so the router connection can be
+                    // reused for later ROUTEs regardless of the requesting session database.
+                    $routerSessionConfig = SessionConfiguration::default();
+                    if ($config->getAccessMode() !== null) {
+                        $routerSessionConfig = $routerSessionConfig->withAccessMode($config->getAccessMode());
+                    }
+                    $connection = GeneratorHelper::getReturnFromGenerator($pool->acquire($routerSessionConfig));
                     $table = $this->routingTable($connection, $config);
 
                     $this->getLogger()?->log(LogLevel::DEBUG, 'Successfully fetched routing table', [
                         'ttl' => $table->getTtl(),
+                        'database' => $table->getDatabase(),
                         'leaders' => $table->getWithRole(RoutingRoles::LEADER()),
                         'followers' => $table->getWithRole(RoutingRoles::FOLLOWER()),
                         'routers' => $table->getWithRole(RoutingRoles::ROUTE()),
@@ -178,8 +201,11 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
                 }
 
                 $this->cache->set($key, $table, $table->getTtl());
-                // TODO: release probably logs off the connection, it is not preferable
-                $pool->release($connection);
+                $resolvedDatabase = $table->getDatabase();
+                if ($config->getDatabase() === null && $resolvedDatabase !== null) {
+                    $resolvedKey = $this->createKey($this->data, $config->withDatabase($resolvedDatabase));
+                    $this->cache->set($resolvedKey, $table, $table->getTtl());
+                }
                 break;
             }
         }
@@ -316,14 +342,16 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
         $bolt = $connection->protocol();
 
         $routeExtra = $this->buildRouteExtra($config);
-        $this->getLogger()?->log(LogLevel::DEBUG, 'ROUTE', ['db' => $routeExtra['db'] ?? null]);
-        $response = $bolt->route([], [], $routeExtra)->getResponse();
+        $bookmarks = array_values(array_unique($config->getRoutingBookmarks()));
+        $this->getLogger()?->log(LogLevel::DEBUG, 'ROUTE', [
+            'db' => $routeExtra['db'] ?? null,
+            'bookmarks' => $bookmarks,
+        ]);
+        // Bolt ROUTE is: routing map, bookmarks list, extra map (db/imp_user only).
+        $response = $bolt->route([], $bookmarks, $routeExtra)->getResponse();
+        $connection->handleResponse($response);
 
-        if ($response->signature === Signature::FAILURE) {
-            throw Neo4jException::fromBoltResponse($response);
-        }
-
-        /** @var array{rt?: array{servers: list<array{addresses: list<string>, role:string}>, ttl: int}} $route */
+        /** @var array{rt?: array{servers: list<array{addresses: list<string>, role:string}>, ttl: int, db?: string}} $route */
         $route = $response->content;
         if (!array_key_exists('rt', $route)) {
             throw new RuntimeException('Routing table missing from ROUTE response');
@@ -331,8 +359,12 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
 
         ['servers' => $servers, 'ttl' => $ttl] = $route['rt'];
         $ttl += time();
+        $database = $route['rt']['db'] ?? null;
+        if (!is_string($database) || $database === '') {
+            $database = null;
+        }
 
-        return new RoutingTable($servers, $ttl);
+        return new RoutingTable($servers, $ttl, $database);
     }
 
     /**
@@ -340,12 +372,13 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
      */
     private function buildRouteExtra(SessionConfiguration $config): array
     {
+        $extra = [];
         $database = $config->getDatabase();
-        if ($database === null) {
-            return [];
+        if ($database !== null) {
+            $extra['db'] = $database;
         }
 
-        return ['db' => $database];
+        return $extra;
     }
 
     public function release(ConnectionInterface $connection): void

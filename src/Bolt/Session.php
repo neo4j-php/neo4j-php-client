@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\Bolt;
 
-use Bolt\error\ConnectException as BoltConnectException;
 use Exception;
 use Laudis\Neo4j\Common\GeneratorHelper;
 use Laudis\Neo4j\Common\Neo4jLogger;
@@ -33,6 +32,7 @@ use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Exception\Neo4jException;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Laudis\Neo4j\Neo4j\Neo4jConnectionPool;
+use Laudis\Neo4j\NoOpBookmarkManager;
 use Laudis\Neo4j\Types\CypherList;
 use Psr\Log\LogLevel;
 use Throwable;
@@ -46,23 +46,36 @@ final class Session implements SessionInterface
 
     /** @var list<BoltConnection> */
     private array $usedConnections = [];
-    /** @psalm-readonly */
+    private ?BoltConnection $autoCommitConnection = null;
     private readonly BookmarkHolder $bookmarkHolder;
+    private readonly SessionBookmarkTracker $bookmarkTracker;
+    private SessionConfiguration $sessionConfig;
 
     /**
      * @param ConnectionPool|Neo4jConnectionPool $pool
-     *
-     * @psalm-mutation-free
      */
     public function __construct(
-        private readonly SessionConfiguration $config,
+        SessionConfiguration $config,
         private readonly ConnectionPoolInterface $pool,
         /**
          * @psalm-readonly
          */
         private readonly SummarizedResultFormatter $formatter,
     ) {
-        $this->bookmarkHolder = new BookmarkHolder(Bookmark::from($config->getBookmarks()));
+        $bookmarkManager = $config->getBookmarkManager() ?? NoOpBookmarkManager::instance();
+        $this->bookmarkHolder = new BookmarkHolder(
+            Bookmark::from($config->getBookmarks()),
+            $config->areBookmarksEnabled(),
+        );
+        $this->bookmarkTracker = new SessionBookmarkTracker(
+            $this->bookmarkHolder,
+            $bookmarkManager,
+            $config->getBookmarks(),
+        );
+        $this->bookmarkHolder->onServerBookmark($this->bookmarkTracker->handleNewBookmark(...));
+        // Routing bookmarks are refreshed on each acquire so mid-session BMM updates
+        // are visible to ROUTE; do not snapshot them only at construction.
+        $this->sessionConfig = $config;
     }
 
     /**
@@ -117,7 +130,7 @@ final class Session implements SessionInterface
                 return $result;
             },
             $this->mergeTsxConfig(null),
-            $this->config,
+            $this->sessionConfig,
             TelemetryAPIEnum::EXECUTE_QUERY,
         );
     }
@@ -130,7 +143,7 @@ final class Session implements SessionInterface
         return $this->retry(
             $tsxHandler,
             $config,
-            $this->config->withAccessMode(AccessMode::WRITE()),
+            $this->sessionConfig->withAccessMode(AccessMode::WRITE()),
             TelemetryAPIEnum::TRANSACTION_FUNCTION
         );
     }
@@ -143,7 +156,7 @@ final class Session implements SessionInterface
         return $this->retry(
             $tsxHandler,
             $config,
-            $this->config->withAccessMode(AccessMode::READ()),
+            $this->sessionConfig->withAccessMode(AccessMode::READ()),
             TelemetryAPIEnum::TRANSACTION_FUNCTION
         );
     }
@@ -162,7 +175,7 @@ final class Session implements SessionInterface
         TelemetryAPIEnum $telemetryApi,
     ) {
         $transaction = null;
-        $maxRetries = 3;
+        $maxRetries = TransactionRetryPolicy::MAX_ATTEMPTS;
         $error = null;
         while ($maxRetries > 0) {
             --$maxRetries;
@@ -176,31 +189,35 @@ final class Session implements SessionInterface
 
                 return $tbr;
             } catch (Neo4jException $e) {
-                if ($e->getClassification() === 'TransientError' && $transaction instanceof BoltUnmanagedTransaction) {
+                if (TransactionRetryPolicy::isTransientError($e) && $transaction instanceof BoltUnmanagedTransaction) {
                     usleep(100_000); // transient errors mean we have to retry later. For now we wait 100 ms, later we'll make this configurable, non-blocking
                     $error = $e;
 
                     continue;
                 }
 
-                $transaction = null;
-                if ($e->getTitle() === 'NotALeader' || $e->getNeo4jCode() === 'Neo.ClientError.Cluster.NotALeader') {
+                if (TransactionRetryPolicy::isNotALeader($e)) {
+                    $transaction = null;
                     if ($this->pool instanceof Neo4jConnectionPool) {
-                        $this->pool->clearRoutingTable($this->config);
+                        $this->pool->clearRoutingTable($this->sessionConfig);
                     }
                     $error = $e;
 
                     continue;
                 }
 
+                $this->rollbackTransaction($transaction);
+
                 throw $e;
             } catch (Throwable $e) {
-                if ($this->isConnectionError($e)) {
+                if (TransactionRetryPolicy::isConnectionError($e)) {
                     $transaction = null;
                     $error = $e;
 
                     continue;
                 }
+
+                $this->rollbackTransaction($transaction);
 
                 throw $e;
             }
@@ -209,25 +226,19 @@ final class Session implements SessionInterface
         throw new Exception('Failed to execute transaction', 0, $error);
     }
 
-    /**
-     * Check if the exception is a connection-related error (network/socket/timeout).
-     * NotALeader is a routing error, not a connection error - the connection is fine.
-     */
-    private function isConnectionError(Throwable $e): bool
+    private function rollbackTransaction(?UnmanagedTransactionInterface $transaction): void
     {
-        if ($e instanceof BoltConnectException) {
-            return true;
+        if ($transaction === null || $transaction->isFinished()) {
+            return;
         }
 
-        $message = strtolower($e->getMessage());
-
-        return str_contains($message, 'interrupted system call')
-            || str_contains($message, 'broken pipe')
-            || str_contains($message, 'connection reset')
-            || str_contains($message, 'connection timeout')
-            || str_contains($message, 'connection closed')
-            || str_contains($message, 'connection refused')
-            || str_contains($message, 'i/o error');
+        try {
+            $transaction->rollback();
+        } catch (Throwable $rollbackError) {
+            $this->getLogger()?->log(LogLevel::WARNING, 'Failed to rollback transaction after exception', [
+                'error' => $rollbackError->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -278,20 +289,20 @@ final class Session implements SessionInterface
      * - With it: driver handles recovery automatically = better UX and reliability
      */
     private function executeStatementWithRetry(Statement $statement, TransactionConfiguration $config): SummarizedResult
-    {    // Retry instant transactions up to 3 times on connection/routing errors; catch distinguishes retryable errors from client errors (syntax, auth) and clears routing table for cluster failover.
+    {
         $maxRetries = 3;
         $retries = 0;
 
         while ($retries < $maxRetries) {
             try {
-                return $this->beginInstantTransaction($this->config, $config)->runStatement($statement);
+                return $this->beginInstantTransaction($this->sessionConfig, $config)->runStatement($statement);
             } catch (Neo4jException $e) {
                 if (!$this->shouldClearRoutingTable($e)) {
                     throw $e;
                 }
                 $this->handleStatementRetry($retries, $maxRetries, $e);
             } catch (Throwable $e) {
-                if (!$this->isConnectionError($e)) {
+                if (!TransactionRetryPolicy::isConnectionError($e)) {
                     throw $e;
                 }
                 $this->handleStatementRetry($retries, $maxRetries, $e);
@@ -332,7 +343,7 @@ final class Session implements SessionInterface
     {
         $this->getLogger()?->log(LogLevel::INFO, 'Beginning transaction', ['statements' => $statements, 'config' => $config]);
         $config = $this->mergeTsxConfig($config);
-        $tsx = $this->startTransaction($config, $this->config, TelemetryAPIEnum::UNMANAGED_TRANSACTION);
+        $tsx = $this->startTransaction($config, $this->sessionConfig, TelemetryAPIEnum::UNMANAGED_TRANSACTION);
 
         $tsx->runStatements($statements ?? []);
 
@@ -343,14 +354,14 @@ final class Session implements SessionInterface
     {
         $config = $this->mergeTsxConfig($config);
 
-        return $this->startTransaction($config, $this->config->withAccessMode(AccessMode::READ()), TelemetryAPIEnum::TRANSACTION_FUNCTION);
+        return $this->startTransaction($config, $this->sessionConfig->withAccessMode(AccessMode::READ()), TelemetryAPIEnum::TRANSACTION_FUNCTION);
     }
 
     public function beginWriteTransaction(?TransactionConfiguration $config = null): UnmanagedTransactionInterface
     {
         $config = $this->mergeTsxConfig($config);
 
-        return $this->startTransaction($config, $this->config->withAccessMode(AccessMode::WRITE()), TelemetryAPIEnum::TRANSACTION_FUNCTION);
+        return $this->startTransaction($config, $this->sessionConfig->withAccessMode(AccessMode::WRITE()), TelemetryAPIEnum::TRANSACTION_FUNCTION);
     }
 
     /**
@@ -362,21 +373,24 @@ final class Session implements SessionInterface
     ): TransactionInterface {
         $this->getLogger()?->log(LogLevel::INFO, 'Starting instant transaction', ['config' => $tsxConfig]);
         $connection = $this->acquireConnection($tsxConfig, $config);
+        $this->autoCommitConnection = $connection;
 
         /** @var ConnectionPoolInterface<ConnectionInterface>|null $pool */
         $pool = $this->pool;
 
         return new BoltUnmanagedTransaction(
-            $this->config->getDatabase(),
+            $this->sessionConfig->getDatabase(),
             $this->formatter,
             $connection,
-            $this->config,
+            $this->sessionConfig,
             $tsxConfig,
             $this->bookmarkHolder,
             new BoltMessageFactory($connection, $this->getLogger()),
             true,
             TelemetryAPIEnum::SESSION_RUN,
             $pool,
+            false,
+            $this->bookmarkTracker,
         );
     }
 
@@ -386,6 +400,12 @@ final class Session implements SessionInterface
     private function acquireConnection(TransactionConfiguration $config, SessionConfiguration $sessionConfig): BoltConnection
     {
         $this->getLogger()?->log(LogLevel::INFO, 'Acquiring connection', ['config' => $config, 'sessionConfig' => $sessionConfig]);
+        $this->bufferAutoCommitResult();
+
+        $routingBookmarks = $this->bookmarkTracker->bookmarksForRouting();
+        $sessionConfig = $sessionConfig->withRoutingBookmarks($routingBookmarks);
+        $this->sessionConfig = $this->sessionConfig->withRoutingBookmarks($routingBookmarks);
+
         $connectionGenerator = $this->pool->acquire($sessionConfig);
         /**
          * @var BoltConnection $connection
@@ -393,6 +413,7 @@ final class Session implements SessionInterface
          * @psalm-suppress UnnecessaryVarAnnotation
          */
         $connection = GeneratorHelper::getReturnFromGenerator($connectionGenerator);
+        $this->pinResolvedDatabase();
 
         // We try and let the server do the timeout management.
         // Since the client should not run indefinitely, we just add the client side by two, just in case
@@ -419,10 +440,10 @@ final class Session implements SessionInterface
         $pool = $this->pool;
 
         return new BoltUnmanagedTransaction(
-            $this->config->getDatabase(),
+            $this->sessionConfig->getDatabase(),
             $this->formatter,
             $connection,
-            $this->config,
+            $this->sessionConfig,
             $config,
             $this->bookmarkHolder,
             new BoltMessageFactory($connection, $this->getLogger()),
@@ -430,6 +451,7 @@ final class Session implements SessionInterface
             $telemetryApi,
             $pool,
             false, // BEGIN sent on first run/commit/rollback
+            $this->bookmarkTracker,
         );
     }
 
@@ -444,6 +466,36 @@ final class Session implements SessionInterface
         }
         // Release connection back to pool for reuse
         $this->pool->release($connection);
+    }
+
+    /**
+     * Pulls the previous auto-commit result of this session into memory, so its transaction
+     * completes (releasing its locks and making its writes visible) and its connection can be
+     * reused before the next query starts.
+     */
+    private function bufferAutoCommitResult(): void
+    {
+        $connection = $this->autoCommitConnection;
+        $this->autoCommitConnection = null;
+        if ($connection !== null && $connection->getServerState() === 'STREAMING') {
+            $connection->consumeResults();
+        }
+    }
+
+    /**
+     * Pins the home database ROUTE resolved when the session did not name one, so it is
+     * resolved once per session rather than on every acquire.
+     */
+    private function pinResolvedDatabase(): void
+    {
+        if ($this->sessionConfig->getDatabase() !== null || !$this->pool instanceof Neo4jConnectionPool) {
+            return;
+        }
+
+        $database = $this->pool->getRoutingTable($this->sessionConfig)?->getDatabase();
+        if ($database !== null) {
+            $this->sessionConfig = $this->sessionConfig->withDatabase($database);
+        }
     }
 
     private function mergeTsxConfig(?TransactionConfiguration $config): TransactionConfiguration
