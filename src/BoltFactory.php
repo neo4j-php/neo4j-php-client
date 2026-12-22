@@ -81,7 +81,9 @@ class BoltFactory
             ConnectionProtocol::determineBoltVersion($protocol),
             $sessionConfig->getAccessMode(),
             $sessionConfig->getDatabase() === null ? null : new DatabaseInfo($sessionConfig->getDatabase()),
-            $sslLevel
+            $sslLevel,
+            false,
+            $data->getRoutingContext(),
         );
 
         $connection = new BoltConnection($protocol, $connection, $data->getAuth(), $data->getUserAgent(), $config, $this->logger, $socketTimeout, $this->clock);

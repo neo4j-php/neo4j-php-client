@@ -242,7 +242,21 @@ python3 -m unittest -vvv \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheck.test_timeout_with_re_auth \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_no_timeout \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout \
-     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout_with_re_auth
+     tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_read_bookmark_into_write_session \
+     tests.stub.bookmarks.test_bookmarks_v5.TestBookmarksV5.test_send_and_receive_bookmarks_read_tx \
+     tests.stub.session_run_parameters.test_session_run_parameters.TestSessionRunParameters.test_bookmarks \
+     tests.stub.tx_begin_parameters.test_tx_begin_parameters.TestTxBeginParameters.test_bookmarks \
+     tests.stub.bookmarks.test_bookmarks_v4.TestBookmarksV4.test_bookmarks_tx_run \
+     tests.stub.bookmarks.test_bookmarks_v4.TestBookmarksV4.test_bookmarks_tx_func \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_send_system_bookmark_with_route \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_use_write_session_mode_and_initial_bookmark_when_writing_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_use_read_session_mode_and_initial_bookmark_when_reading_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_pass_bookmark_from_tx_to_tx_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_successfully_send_multiple_bookmarks \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_fail_with_routing_failure_on_invalid_bookmark_discovery_failure \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_fail_with_routing_failure_on_invalid_bookmark_mixture_discovery_failure \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_ignore_system_bookmark_when_getting_rt_for_multi_db
+
 EXIT_CODE="$?"
 
 echo ""

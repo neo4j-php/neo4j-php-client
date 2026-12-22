@@ -29,6 +29,8 @@ final class ConnectionRequestData
         private readonly SslConfiguration $config,
         private readonly ?float $socketTimeoutSeconds = null,
         private readonly bool $telemetryEnabled = true,
+        /** @var array<string, string> */
+        private readonly array $routingContext = [],
     ) {
     }
 
@@ -65,5 +67,15 @@ final class ConnectionRequestData
     public function isTelemetryEnabled(): bool
     {
         return $this->telemetryEnabled;
+    }
+
+    /**
+     * Bolt routing context sent on HELLO and ROUTE for neo4j:// connections.
+     *
+     * @return array<string, string>
+     */
+    public function getRoutingContext(): array
+    {
+        return $this->routingContext;
     }
 }

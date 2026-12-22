@@ -162,6 +162,16 @@ class BoltConnection implements ConnectionInterface
 
     /**
      * @psalm-mutation-free
+     *
+     * @return array<string, string>
+     */
+    public function getRoutingContext(): array
+    {
+        return $this->config->getRoutingContext();
+    }
+
+    /**
+     * @psalm-mutation-free
      */
     public function getAccessMode(): ?AccessMode
     {

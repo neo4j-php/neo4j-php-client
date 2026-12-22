@@ -187,7 +187,8 @@ final class BoltUnmanagedTransaction implements UnmanagedTransactionInterface
                 $this->isInstantTransaction ? $this->database : null,
                 $this->isInstantTransaction ? $this->tsxConfig->getTimeout() : null,
                 $this->isInstantTransaction ? $this->bookmarkHolder : null,
-                null, // mode is never sent in RUN messages - it comes from session configuration
+                // Auto-commit RUN carries access mode; explicit tx mode is on BEGIN.
+                $this->isInstantTransaction ? $this->config->getAccessMode() : null,
                 $this->isInstantTransaction ? $this->tsxConfig->getMetaData() : null,
                 $this->telemetryApi,
             );

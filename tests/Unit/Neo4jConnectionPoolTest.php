@@ -104,7 +104,11 @@ final class Neo4jConnectionPoolTest extends TestCase
     {
         $config = SessionConfiguration::default();
 
-        $this->protocol->expects($this->once())->method('route')->willReturnSelf();
+        $this->protocol->expects($this->once())->method('route')->with(
+            $this->equalTo(['address' => 'localhost:7687']),
+            $this->anything(),
+            $this->anything(),
+        )->willReturnSelf();
 
         $this->acquire($config);
         $this->acquire($config->withDatabase('home-db'));
