@@ -180,11 +180,14 @@ final class Neo4jConnectionPool implements ConnectionPoolInterface
                      */
                     // Acquire with a database-agnostic config so the router connection can be
                     // reused for later ROUTEs regardless of the requesting session database.
+                    // forRouting skips access-mode/database reuse checks: ROUTE is not bound
+                    // to the session that opened the socket, and TestKit contact-point stubs
+                    // accept only one connection.
                     $routerSessionConfig = SessionConfiguration::default();
                     if ($config->getAccessMode() !== null) {
                         $routerSessionConfig = $routerSessionConfig->withAccessMode($config->getAccessMode());
                     }
-                    $connection = GeneratorHelper::getReturnFromGenerator($pool->acquire($routerSessionConfig));
+                    $connection = GeneratorHelper::getReturnFromGenerator($pool->acquire($routerSessionConfig, true));
                     $table = $this->routingTable($connection, $config);
 
                     $this->getLogger()?->log(LogLevel::DEBUG, 'Successfully fetched routing table', [

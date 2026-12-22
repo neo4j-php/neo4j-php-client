@@ -242,6 +242,7 @@ python3 -m unittest -vvv \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheck.test_timeout_with_re_auth \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_no_timeout \
      tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout_with_re_auth \
      tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_read_bookmark_into_write_session \
      tests.stub.bookmarks.test_bookmarks_v5.TestBookmarksV5.test_send_and_receive_bookmarks_read_tx \
      tests.stub.session_run_parameters.test_session_run_parameters.TestSessionRunParameters.test_bookmarks \
