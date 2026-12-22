@@ -439,11 +439,20 @@ final class Session implements SessionInterface
         /** @var ConnectionPoolInterface<ConnectionInterface>|null $pool */
         $pool = $this->pool;
 
+        // readTransaction/writeTransaction override access mode for routing. BEGIN must
+        // use that same mode: a read tx routed to a follower is rejected as a write
+        // when BEGIN omits mode "r" (Bolt defaults to write).
+        $transactionSessionConfig = $this->sessionConfig;
+        $accessMode = $sessionConfig->getAccessMode();
+        if ($accessMode !== null) {
+            $transactionSessionConfig = $transactionSessionConfig->withAccessMode($accessMode);
+        }
+
         return new BoltUnmanagedTransaction(
             $this->sessionConfig->getDatabase(),
             $this->formatter,
             $connection,
-            $this->sessionConfig,
+            $transactionSessionConfig,
             $config,
             $this->bookmarkHolder,
             new BoltMessageFactory($connection, $this->getLogger()),

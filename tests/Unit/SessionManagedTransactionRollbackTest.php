@@ -30,6 +30,7 @@ use Laudis\Neo4j\Databags\ConnectionRequestData;
 use Laudis\Neo4j\Databags\Neo4jError;
 use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\Databags\SslConfiguration;
+use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Enum\ConnectionProtocol;
 use Laudis\Neo4j\Enum\SslMode;
 use Laudis\Neo4j\Exception\Neo4jException;
@@ -113,7 +114,13 @@ final class SessionManagedTransactionRollbackTest extends TestCase
 
     public function testReadTransactionRollsBackOnClientExceptionAndRethrowsOriginal(): void
     {
-        $this->connection->expects($this->once())->method('begin');
+        $this->connection->expects($this->once())->method('begin')->with(
+            $this->anything(),
+            $this->anything(),
+            $this->anything(),
+            $this->anything(),
+            AccessMode::READ(),
+        );
         $this->protocol->expects($this->once())->method('rollback')->willReturnSelf();
         $this->protocol->expects($this->never())->method('commit');
         $this->protocol->method('getResponse')->willReturn(
