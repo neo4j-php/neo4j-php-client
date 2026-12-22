@@ -31,7 +31,17 @@ final class ConnectionConfiguration
         private readonly ?DatabaseInfo $databaseInfo,
         private readonly string $encryptionLevel,
         private bool $boltUtcPatchNegotiated = false,
+        /** @var array<string, string> */
+        private readonly array $routingContext = [],
     ) {
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getRoutingContext(): array
+    {
+        return $this->routingContext;
     }
 
     public function getServerAgent(): string

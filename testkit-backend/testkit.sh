@@ -44,6 +44,7 @@ echo ""
 ### Failing/error tests
 #python3 -m unittest -vvv \
 #       tests.stub.iteration.test_iteration_session_run.TestIterationSessionRun.test_error
+#       tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_keep_track_of_session_run \
 #      tests.stub.datatypes.test_vector_types.TestVectorTypes.test_vector \
 #      tests.stub.datatypes.test_unsupported_type.TestUnsupportedTypes.test_unsupported_type \
 #      tests.stub.datatypes.test_temporal_types.TestTemporalTypesV4x4.test_date_time_with_patch \
@@ -66,10 +67,6 @@ echo ""
 #    tests.stub.basic_query.test_basic_query.TestBasicQuery.test_5x0_populates_path_element_ids_with_string
 #
 #
-# Excluded: tests whose flow sends RetryableNegative (tx function raises inside
-# execute_read/execute_write), which the backend cannot support without futures.
-#    tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark_using_tx_func \
-#
 # Passing tests (commented out)
 # python3 -m unittest -vvv \
 #
@@ -82,6 +79,7 @@ python3 -m unittest -vvv \
      tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_bookmark_into_next_session \
      tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_write_bookmark_into_write_session \
      tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark \
+     tests.neo4j.test_bookmarks.TestBookmarks.test_fails_on_invalid_bookmark_using_tx_func \
      tests.neo4j.test_bookmarks.TestBookmarks.test_no_bookmark_after_rollback \
      tests.neo4j.test_direct_driver.TestDirectDriver.test_custom_resolver \
      tests.neo4j.test_direct_driver.TestDirectDriver.test_fail_nicely_when_using_http_port \
@@ -106,6 +104,8 @@ python3 -m unittest -vvv \
      tests.neo4j.test_session_run.TestSessionRun.test_simple_query \
      tests.neo4j.test_session_run.TestSessionRun.test_updates_last_bookmark \
      tests.neo4j.test_summary.TestSummary \
+     tests.neo4j.test_tx_func_run.TestTxFuncRun.test_client_exception_rolls_back_change \
+     tests.neo4j.test_tx_func_run.TestTxFuncRun.test_does_not_update_last_bookmark_on_rollback \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_meta_data \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_parameter \
      tests.neo4j.test_tx_func_run.TestTxFuncRun.test_tx_func_configuration \
@@ -220,8 +220,43 @@ python3 -m unittest -vvv \
      tests.stub.driver_parameters.test_client_agent_strings.TestClientAgentStringsV5x2.test_custom_user_agent \
      tests.stub.driver_parameters.test_client_agent_strings.TestClientAgentStringsV5x3.test_default_user_agent \
      tests.stub.driver_parameters.test_client_agent_strings.TestClientAgentStringsV5x3.test_custom_user_agent \
-     tests.stub.driver_parameters.test_client_agent_strings.TestClientAgentStringsV5x3.test_bolt_agent
-
+     tests.stub.driver_parameters.test_client_agent_strings.TestClientAgentStringsV5x3.test_bolt_agent \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_keep_track_of_session_run \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_keep_track_of_tx_in_sequence \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_not_replace_bookmarks_with_empty_bookmarks \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_keep_track_of_tx_in_parallel \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_manage_explicitly_session_bookmarks \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_ignore_bookmark_manager_not_set_in_a_session \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_use_initial_bookmark_set_in_the_first_tx \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_send_all_bookmarks_and_replace_it_by_the_new_one \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_handle_database_redirection_in_tx \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_handle_database_redirection_in_session_run \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_resolve_database_name_with_bookmarks \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_enrich_bookmarks_with_bookmark_supplier_result \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_not_change_bmm_state_with_supplied_bookmarks \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_call_bookmarks_consumer_when_new_bookmarks_arrive \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_should_call_bookmarks_consumer_for_default_db \
+     tests.stub.driver_parameters.test_bookmark_manager.TestNeo4jBookmarkManager.test_multiple_bookmark_manager \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheck.test_no_timeout \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheck.test_timeout \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheck.test_timeout_with_re_auth \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_no_timeout \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout \
+     tests.stub.driver_parameters.test_liveness_check.TestLivenessCheckRouting.test_timeout_with_re_auth \
+     tests.neo4j.test_bookmarks.TestBookmarks.test_can_pass_read_bookmark_into_write_session \
+     tests.stub.bookmarks.test_bookmarks_v5.TestBookmarksV5.test_send_and_receive_bookmarks_read_tx \
+     tests.stub.session_run_parameters.test_session_run_parameters.TestSessionRunParameters.test_bookmarks \
+     tests.stub.tx_begin_parameters.test_tx_begin_parameters.TestTxBeginParameters.test_bookmarks \
+     tests.stub.bookmarks.test_bookmarks_v4.TestBookmarksV4.test_bookmarks_tx_run \
+     tests.stub.bookmarks.test_bookmarks_v4.TestBookmarksV4.test_bookmarks_tx_func \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_send_system_bookmark_with_route \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_use_write_session_mode_and_initial_bookmark_when_writing_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_use_read_session_mode_and_initial_bookmark_when_reading_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_pass_bookmark_from_tx_to_tx_using_tx_run \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_successfully_send_multiple_bookmarks \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_fail_with_routing_failure_on_invalid_bookmark_discovery_failure \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_fail_with_routing_failure_on_invalid_bookmark_mixture_discovery_failure \
+     tests.stub.routing.test_routing_v5x0.RoutingV5x0.test_should_ignore_system_bookmark_when_getting_rt_for_multi_db
 
 EXIT_CODE="$?"
 

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Laudis\Neo4j\TestkitBackend;
 
 use Iterator;
+use Laudis\Neo4j\Contracts\BookmarkManagerInterface;
 use Laudis\Neo4j\Contracts\DriverInterface;
 use Laudis\Neo4j\Contracts\SessionInterface;
 use Laudis\Neo4j\Contracts\TransactionInterface;
@@ -22,7 +23,9 @@ use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Databags\TransactionConfiguration;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Laudis\Neo4j\TestkitBackend\Contracts\TestkitResponseInterface;
+use Laudis\Neo4j\TestkitBackend\Responses\DriverErrorResponse;
 use Laudis\Neo4j\Types\CypherMap;
+use RuntimeException;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -55,6 +58,12 @@ final class MainRepository
     /** @var array<string, bool> */
     private array $sessionRetryWrite = [];
 
+    /** @var array<string, int> Failed attempts of the managed transaction currently running on a session. */
+    private array $sessionRetryAttempts = [];
+
+    /** @var array<string, DriverErrorResponse> Every driver error sent to TestKit, by the id TestKit echoes back in RetryableNegative. */
+    private array $driverErrors = [];
+
     /**
      * Count of {@see Iterator::next()} calls owed before the next read: one per record already returned
      * to TestKit without advancing the shared iterator (advancing immediately would run the next Bolt pull
@@ -67,6 +76,9 @@ final class MainRepository
      * @var array<string, TransactionConfiguration>
      */
     private array $transactionConfigs = [];
+
+    /** @var array<string, BookmarkManagerInterface> */
+    private array $bookmarkManagers = [];
 
     /**
      * @param array<string, DriverInterface<SummarizedResult<CypherMap<OGMTypes>>>>               $drivers
@@ -247,6 +259,32 @@ final class MainRepository
         $this->sessionRetryWrite[$key] = $write;
     }
 
+    /**
+     * Registers a failed attempt of the managed transaction running on the session and returns the total so far.
+     */
+    public function incrementSessionRetryAttempts(Uuid $sessionId): int
+    {
+        $key = $sessionId->toRfc4122();
+        $this->sessionRetryAttempts[$key] = ($this->sessionRetryAttempts[$key] ?? 0) + 1;
+
+        return $this->sessionRetryAttempts[$key];
+    }
+
+    public function resetSessionRetryAttempts(Uuid $sessionId): void
+    {
+        unset($this->sessionRetryAttempts[$sessionId->toRfc4122()]);
+    }
+
+    public function addDriverError(DriverErrorResponse $error): void
+    {
+        $this->driverErrors[$error->getId()->toRfc4122()] = $error;
+    }
+
+    public function tryGetDriverError(Uuid $id): ?DriverErrorResponse
+    {
+        return $this->driverErrors[$id->toRfc4122()] ?? null;
+    }
+
     public function getSessionRetryConfig(Uuid $sessionId): ?TransactionConfiguration
     {
         return $this->sessionRetryConfigs[$sessionId->toRfc4122()] ?? null;
@@ -285,5 +323,28 @@ final class MainRepository
     public function tryGetTsxIdFromSession(Uuid $sessionId): ?Uuid
     {
         return $this->sessionToTransactions[$sessionId->toRfc4122()] ?? null;
+    }
+
+    public function addBookmarkManager(string $id, BookmarkManagerInterface $bookmarkManager): void
+    {
+        $this->bookmarkManagers[$id] = $bookmarkManager;
+    }
+
+    public function getBookmarkManager(string $id): BookmarkManagerInterface
+    {
+        if (!array_key_exists($id, $this->bookmarkManagers)) {
+            throw new RuntimeException('Could not find bookmark manager');
+        }
+
+        return $this->bookmarkManagers[$id];
+    }
+
+    public function removeBookmarkManager(string $id): void
+    {
+        if (!array_key_exists($id, $this->bookmarkManagers)) {
+            throw new RuntimeException('Could not find bookmark manager');
+        }
+
+        unset($this->bookmarkManagers[$id]);
     }
 }

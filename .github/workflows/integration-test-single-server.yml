@@ -15,7 +15,7 @@ jobs:
     name: "Running on PHP ${{ matrix.php }} with a Neo4j 4 instance connecting over all available protocols"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Restore Neo4j Image Cache if it exists
         id: cache-docker-neo4j
@@ -95,7 +95,7 @@ jobs:
     name: "Running on PHP ${{ matrix.php }} with a Neo4j 5 instance connecting over all available protocols"
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Populate .env
         run: |
           echo "PHP_VERSION=${{ matrix.php }}" > .env

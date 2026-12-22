@@ -27,6 +27,7 @@ use Laudis\Neo4j\Contracts\SessionInterface;
 use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\ServerInfo;
 use Laudis\Neo4j\Databags\SessionConfiguration;
+use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Psr\Http\Message\UriInterface;
 use Psr\Log\LogLevel;
@@ -113,6 +114,23 @@ final class BoltDriver implements DriverInterface
         $this->pool->release($connection);
 
         return $serverInfo;
+    }
+
+    /**
+     * @param array<string, mixed> $parameters
+     */
+    public function executeQuery(
+        string $cypher,
+        array $parameters = [],
+        ?SessionConfiguration $config = null,
+    ): SummarizedResult {
+        $session = $this->createSession($config);
+
+        try {
+            return $session->executeQuery($cypher, $parameters);
+        } finally {
+            $session->close();
+        }
     }
 
     public function closeConnections(): void

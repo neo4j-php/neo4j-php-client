@@ -80,6 +80,10 @@ class BoltMessageFactory
     public function createHelloMessage(array $extra): BoltHelloMessage
     {
         $extra = BoltHelloMetadata::withUtcPatchIfSupported($this->connection, $extra);
+        $routing = $this->connection->getRoutingContext();
+        if ($routing !== []) {
+            $extra['routing'] = $routing;
+        }
 
         return new BoltHelloMessage($this->connection, $extra, $this->logger);
     }

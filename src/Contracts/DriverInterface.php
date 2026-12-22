@@ -15,6 +15,7 @@ namespace Laudis\Neo4j\Contracts;
 
 use Laudis\Neo4j\Databags\ServerInfo;
 use Laudis\Neo4j\Databags\SessionConfiguration;
+use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Types\CypherList;
 use Laudis\Neo4j\Types\CypherMap;
 
@@ -40,6 +41,18 @@ interface DriverInterface
      * Returns server information by establishing a connection.
      */
     public function getServerInfo(?SessionConfiguration $config = null): ServerInfo;
+
+    /**
+     * Executes a Cypher query in a managed transaction with automatic retries,
+     * creating and closing a session internally.
+     *
+     * @param array<string, mixed> $parameters
+     */
+    public function executeQuery(
+        string $cypher,
+        array $parameters = [],
+        ?SessionConfiguration $config = null,
+    ): SummarizedResult;
 
     /**
      * Closes all connections in the pool.
