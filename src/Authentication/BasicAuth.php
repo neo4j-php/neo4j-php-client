@@ -14,16 +14,20 @@ declare(strict_types=1);
 namespace Laudis\Neo4j\Authentication;
 
 use Exception;
+use InvalidArgumentException;
 use Laudis\Neo4j\Bolt\BoltConnection;
 use Laudis\Neo4j\Bolt\BoltMessageFactory;
 use Laudis\Neo4j\Common\Neo4jLogger;
-use Laudis\Neo4j\Contracts\AuthenticateInterface;
+use Laudis\Neo4j\Contracts\HttpAuthenticateInterface;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\UriInterface;
+
+use function str_contains;
 
 /**
  * Authenticates connections using a basic username and password.
  */
-final class BasicAuth implements AuthenticateInterface
+final class BasicAuth implements HttpAuthenticateInterface
 {
     public function __construct(
         private readonly string $username,
@@ -70,6 +74,16 @@ final class BasicAuth implements AuthenticateInterface
 
         /** @var array{server: string, connection_id: string, hints: list} */
         return $response->content;
+    }
+
+    public function authenticateHttp(RequestInterface $request, UriInterface $uri, string $userAgent): RequestInterface
+    {
+        if (str_contains($this->username, ':')) {
+            throw new InvalidArgumentException('HTTP basic authentication user names cannot contain a colon.');
+        }
+
+        return $request->withHeader('Authorization', 'Basic '.base64_encode($this->username.':'.$this->password))
+            ->withHeader('User-Agent', $userAgent);
     }
 
     /**

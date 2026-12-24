@@ -17,14 +17,14 @@ use Exception;
 use Laudis\Neo4j\Bolt\BoltConnection;
 use Laudis\Neo4j\Bolt\BoltMessageFactory;
 use Laudis\Neo4j\Common\Neo4jLogger;
-use Laudis\Neo4j\Contracts\AuthenticateInterface;
+use Laudis\Neo4j\Contracts\HttpAuthenticateInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\UriInterface;
 use Psr\Log\LogLevel;
 
 use function sprintf;
 
-class OpenIDConnectAuth implements AuthenticateInterface
+class OpenIDConnectAuth implements HttpAuthenticateInterface
 {
     public function __construct(
         private readonly string $token,

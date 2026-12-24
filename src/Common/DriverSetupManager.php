@@ -26,6 +26,8 @@ use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\DriverSetup;
 use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\DriverFactory;
+use Laudis\Neo4j\Exception\ConnectionPoolException;
+use Laudis\Neo4j\Exception\Neo4jException;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 
 use const PHP_INT_MIN;
@@ -100,39 +102,9 @@ class DriverSetupManager implements Countable
 
     public function getDriver(SessionConfiguration $config, ?string $alias = null): DriverInterface
     {
-        $alias ??= $this->decideAlias($alias);
-
-        if (!array_key_exists($alias, $this->driverSetups)) {
-            if ($alias !== 'default') {
-                throw new InvalidArgumentException(sprintf('Cannot find a driver setup with alias: "%s"', $alias));
-            }
-
-            /** @var SplPriorityQueue<int, DriverSetup> */
-            $this->driverSetups['default'] = new SplPriorityQueue();
-            $setup = new DriverSetup(Uri::create(self::DEFAULT_DRIVER_CONFIG), Authenticate::disabled($config->getLogger()));
-            $this->driverSetups['default']->insert($setup, PHP_INT_MIN);
-
-            return $this->getDriver($config);
-        }
-
-        if (array_key_exists($alias, $this->drivers)) {
-            return $this->drivers[$alias];
-        }
-
-        $urisTried = [];
-        // SplPriorityQueue iteration extracts nodes. Clone so a failed pass does not drain the configured setups.
-        $setups = clone $this->driverSetups[$alias];
-        foreach ($setups as $setup) {
-            $uri = $setup->getUri();
-            $auth = $setup->getAuth();
-
-            $driver = DriverFactory::create($uri, $this->configuration, $auth, $this->formatter);
-            $urisTried[] = $uri->__toString();
-            if ($driver->verifyConnectivity($config)) {
-                $this->drivers[$alias] = $driver;
-
-                return $driver;
-            }
+        [$driver, $urisTried, $alias] = $this->connect($config, $alias);
+        if ($driver !== null) {
+            return $driver;
         }
 
         throw new RuntimeException(sprintf('Cannot connect to any server on alias: %s with Uris: (\'%s\')', $alias, implode('\', ', array_unique($urisTried))));
@@ -151,8 +123,10 @@ class DriverSetupManager implements Countable
     public function verifyConnectivity(SessionConfiguration $config, ?string $alias = null): bool
     {
         try {
-            $this->getDriver($config, $alias);
-        } catch (ConnectException $e) {
+            [$driver] = $this->connect($config, $alias);
+        } catch (Neo4jException $e) {
+            throw $e;
+        } catch (ConnectException|ConnectionPoolException|RuntimeException $e) {
             $this->getLogger()?->log(
                 LogLevel::WARNING,
                 sprintf('Could not connect to server using alias (%s)', $alias ?? '<default>'),
@@ -162,7 +136,69 @@ class DriverSetupManager implements Countable
             return false;
         }
 
-        return true;
+        if ($driver !== null) {
+            return true;
+        }
+
+        $this->getLogger()?->log(
+            LogLevel::WARNING,
+            sprintf('Could not connect to server using alias (%s)', $alias ?? '<default>')
+        );
+
+        return false;
+    }
+
+    /**
+     * @return array{0: ?DriverInterface, 1: list<string>, 2: string}
+     */
+    private function connect(SessionConfiguration $config, ?string $alias): array
+    {
+        $alias ??= $this->decideAlias($alias);
+
+        if (!array_key_exists($alias, $this->driverSetups)) {
+            if ($alias !== 'default') {
+                throw new InvalidArgumentException(sprintf('Cannot find a driver setup with alias: "%s"', $alias));
+            }
+
+            /** @var SplPriorityQueue<int, DriverSetup> */
+            $this->driverSetups['default'] = new SplPriorityQueue();
+            $setup = new DriverSetup(Uri::create(self::DEFAULT_DRIVER_CONFIG), Authenticate::disabled($config->getLogger()));
+            $this->driverSetups['default']->insert($setup, PHP_INT_MIN);
+
+            return $this->connect($config, $alias);
+        }
+
+        if (array_key_exists($alias, $this->drivers)) {
+            return [$this->drivers[$alias], [], $alias];
+        }
+
+        $urisTried = [];
+        // SplPriorityQueue iteration extracts nodes. Clone so a failed pass does not drain the configured setups.
+        $setups = clone $this->driverSetups[$alias];
+        foreach ($setups as $setup) {
+            $uri = $setup->getUri();
+            $auth = $setup->getAuth();
+
+            $driver = DriverFactory::create($uri, $this->configuration, $auth, $this->formatter);
+            $urisTried[] = $uri->__toString();
+            try {
+                if ($driver->verifyConnectivity($config)) {
+                    $this->drivers[$alias] = $driver;
+
+                    return [$driver, $urisTried, $alias];
+                }
+            } catch (Neo4jException $e) {
+                throw $e;
+            } catch (ConnectException|ConnectionPoolException|RuntimeException $e) {
+                $this->getLogger()?->log(
+                    LogLevel::WARNING,
+                    sprintf('Could not connect to server on URI %s', $uri->__toString()),
+                    ['exception' => $e]
+                );
+            }
+        }
+
+        return [null, $urisTried, $alias];
     }
 
     /**

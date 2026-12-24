@@ -54,6 +54,7 @@ jobs:
         run: |
           echo "PHP_VERSION=${{ matrix.php }}" > .env
           echo "CONNECTION=neo4j://neo4j:testtest@server1" >> .env
+          echo "HTTP_CONNECTION=http://neo4j:testtest@server1:7474" >> .env
           echo "CI=true" >> .env
 
       - name: Cache PHP deps

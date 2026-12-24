@@ -14,7 +14,11 @@ declare(strict_types=1);
 namespace Laudis\Neo4j\Bolt;
 
 use Bolt\error\ConnectException as BoltConnectException;
+use Laudis\Neo4j\Exception\IncompleteCommitException;
 use Laudis\Neo4j\Exception\Neo4jException;
+use Psr\Http\Client\ClientExceptionInterface;
+use Psr\Http\Client\NetworkExceptionInterface;
+use Psr\Http\Client\RequestExceptionInterface;
 use Throwable;
 
 /**
@@ -55,7 +59,17 @@ final class TransactionRetryPolicy
      */
     public static function isConnectionError(Throwable $e): bool
     {
-        if ($e instanceof BoltConnectException) {
+        if ($e instanceof IncompleteCommitException) {
+            return false;
+        }
+
+        if ($e instanceof BoltConnectException || $e instanceof NetworkExceptionInterface) {
+            return true;
+        }
+
+        // PSR-18 clients such as Buzz report transport failures as NetworkExceptionInterface.
+        // Other client errors that are not request errors are treated the same way.
+        if ($e instanceof ClientExceptionInterface && !$e instanceof RequestExceptionInterface) {
             return true;
         }
 
@@ -75,6 +89,10 @@ final class TransactionRetryPolicy
      */
     public static function isRetryable(Throwable $e): bool
     {
+        if ($e instanceof IncompleteCommitException) {
+            return false;
+        }
+
         if ($e instanceof Neo4jException && (self::isTransientError($e) || self::isNotALeader($e))) {
             return true;
         }

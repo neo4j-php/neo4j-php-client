@@ -50,6 +50,7 @@ use Laudis\TypedEnum\TypedEnum;
  * @method static ConnectionProtocol BOLT_V5_8()
  * @method static ConnectionProtocol BOLT_V6()
  * @method static ConnectionProtocol BOLT_V6_1()
+ * @method static ConnectionProtocol HTTP()
  *
  * @extends TypedEnum<string>
  *
@@ -75,6 +76,7 @@ final class ConnectionProtocol extends TypedEnum implements JsonSerializable
     private const BOLT_V5_8 = '5.8';
     private const BOLT_V6 = '6';
     private const BOLT_V6_1 = '6.1';
+    private const HTTP = 'http';
 
     /**
      * @pure

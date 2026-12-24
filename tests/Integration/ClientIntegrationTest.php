@@ -13,7 +13,6 @@ declare(strict_types=1);
 
 namespace Laudis\Neo4j\Tests\Integration;
 
-use Exception;
 use InvalidArgumentException;
 use Laudis\Neo4j\Authentication\Authenticate;
 use Laudis\Neo4j\Basic\Driver;
@@ -278,21 +277,8 @@ CYPHER,
             ->withDriver('neo4j', 'neo4j://localboast')
             ->build();
 
-        $exceptionThrownCount = 0;
-        try {
-            $client->verifyConnectivity('bolt');
-        } catch (Exception $e) {
-            self::assertInstanceOf(RuntimeException::class, $e);
-            ++$exceptionThrownCount;
-        }
-        try {
-            $client->verifyConnectivity('neo4j');
-        } catch (Exception $e) {
-            self::assertInstanceOf(RuntimeException::class, $e);
-            ++$exceptionThrownCount;
-        }
-
-        self::assertEquals(2, $exceptionThrownCount);
+        self::assertFalse($client->verifyConnectivity('bolt'));
+        self::assertFalse($client->verifyConnectivity('neo4j'));
     }
 
     public function testValidConnectionCheck(): void
