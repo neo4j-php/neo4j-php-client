@@ -17,13 +17,14 @@ use Exception;
 use Laudis\Neo4j\Bolt\BoltConnection;
 use Laudis\Neo4j\Bolt\BoltMessageFactory;
 use Laudis\Neo4j\Common\Neo4jLogger;
-use Laudis\Neo4j\Contracts\AuthenticateInterface;
+use Laudis\Neo4j\Contracts\HttpAuthenticateInterface;
 use Laudis\Neo4j\Enum\ConnectionProtocol;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\UriInterface;
 
 use function sprintf;
 
-final class NoAuth implements AuthenticateInterface
+final class NoAuth implements HttpAuthenticateInterface
 {
     public function __construct(
         private readonly ?Neo4jLogger $logger,
@@ -60,6 +61,11 @@ final class NoAuth implements AuthenticateInterface
 
         /** @var array{server: string, connection_id: string, hints: list} */
         return $response->content;
+    }
+
+    public function authenticateHttp(RequestInterface $request, UriInterface $uri, string $userAgent): RequestInterface
+    {
+        return $request->withHeader('User-Agent', $userAgent);
     }
 
     public function toString(UriInterface $uri): string

@@ -26,6 +26,7 @@ use Laudis\Neo4j\Databags\DriverConfiguration;
 use Laudis\Neo4j\Databags\DriverSetup;
 use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\DriverFactory;
+use Laudis\Neo4j\Exception\ConnectionPoolException;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 
 use const PHP_INT_MIN;
@@ -35,6 +36,7 @@ use RuntimeException;
 use SplPriorityQueue;
 
 use function sprintf;
+use function str_starts_with;
 
 class DriverSetupManager implements Countable
 {
@@ -152,7 +154,19 @@ class DriverSetupManager implements Countable
     {
         try {
             $this->getDriver($config, $alias);
-        } catch (ConnectException $e) {
+        } catch (ConnectException|ConnectionPoolException $e) {
+            $this->getLogger()?->log(
+                LogLevel::WARNING,
+                sprintf('Could not connect to server using alias (%s)', $alias ?? '<default>'),
+                ['exception' => $e]
+            );
+
+            return false;
+        } catch (RuntimeException $e) {
+            if (!str_starts_with($e->getMessage(), 'Cannot connect')) {
+                throw $e;
+            }
+
             $this->getLogger()?->log(
                 LogLevel::WARNING,
                 sprintf('Could not connect to server using alias (%s)', $alias ?? '<default>'),

@@ -27,24 +27,24 @@ final class DriverSetupManagerTest extends TestCase
             ->withDefaultDriver('default')
             ->build();
 
-        $first = null;
-        $second = null;
+        self::assertFalse($client->verifyConnectivity());
+        self::assertFalse($client->verifyConnectivity());
 
         try {
-            $client->verifyConnectivity();
+            $client->run('RETURN 1');
+            self::fail('Expected a connection failure');
         } catch (RuntimeException $e) {
-            $first = $e->getMessage();
+            self::assertStringContainsString('bolt://127.0.0.1:17999', $e->getMessage());
         }
+    }
 
-        try {
-            $client->verifyConnectivity();
-        } catch (RuntimeException $e) {
-            $second = $e->getMessage();
-        }
+    public function testHttpClientVerifyConnectivityReturnsFalse(): void
+    {
+        $client = ClientBuilder::create()
+            ->withDriver('default', 'http://neo4j:password@127.0.0.1:17999', Authenticate::basic('neo4j', 'password'))
+            ->withDefaultDriver('default')
+            ->build();
 
-        self::assertNotNull($first);
-        self::assertNotNull($second);
-        self::assertStringContainsString('bolt://127.0.0.1:17999', $first);
-        self::assertStringContainsString('bolt://127.0.0.1:17999', $second);
+        self::assertFalse($client->verifyConnectivity());
     }
 }

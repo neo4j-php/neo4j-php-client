@@ -56,7 +56,7 @@ $client = ClientBuilder::create()
 
 You have now created a client with **bolt and neo4j drivers**. The default driver that the client will use is **bolt**.
 
-> **Note:** The HTTP/HTTPS drivers were [removed in version 3.3.0](https://github.com/neo4j-php/neo4j-php-client/releases). Use **Bolt** (`bolt://`, `bolt+s://`, …) or **Neo4j** (`neo4j://`, …) URIs only.
+> **Note:** The legacy HTTP transactional API driver was [removed in version 3.3.0](https://github.com/neo4j-php/neo4j-php-client/releases). `http://` and `https://` URIs now use the new [Query API driver](#http-query-api-driver), which is in preview.
 
 Read more about the URLs and how to use them to configure drivers [here](#in-depth-configuration).
 
@@ -402,12 +402,41 @@ bolt://localhost:7687?database=neo4j
 
 #### Scheme configuration matrix
 
-This library supports two driver kinds: **bolt** (single server) and **neo4j** (client-side routing). The scheme part of the URL selects the driver.
+This library supports three driver kinds: **bolt** (single server), **neo4j** (client-side routing) and **http** (Query API). The scheme part of the URL selects the driver.
 
 | driver | scheme | valid certificate | self-signed certificate | function                      |
 |--------|--------|-------------------|-------------------------|-------------------------------|
 | neo4j  | neo4j  | neo4j+s           | neo4j+ssc               | Client-side routing over Bolt |
 | bolt   | bolt   | bolt+s            | bolt+ssc                | Single server over Bolt       |
+| http   | http   | https             | n/a                     | Neo4j Query API (v2) over HTTP |
+
+#### HTTP (Query API) driver
+
+> **Preview:** the HTTP driver talks to the [Neo4j Query API](https://neo4j.com/docs/query-api/current/) (Neo4j 5.19+ and Aura). It is useful where Bolt ports are blocked or long-lived sockets are not an option.
+
+```php
+$driver = \Laudis\Neo4j\DriverFactory::create('https://user:password@xxxx.databases.neo4j.io');
+```
+
+- Default ports are 7474 (`http`) and 7473 (`https`); `*.databases.neo4j.io` hosts use 443.
+- The database defaults to `neo4j`. Set it with `?database=` or `SessionConfiguration`.
+- Basic, bearer (OIDC) and no authentication are supported. Kerberos is not. HTTP basic user names cannot contain a colon.
+- Results are buffered: every query is a single HTTP request and the whole result is read at once.
+- Explicit transactions, managed transactions with retries, bookmarks and Aura cluster affinity are supported.
+- `executeQuery` runs in a managed transaction, so a retry cannot apply an auto-commit write twice.
+- A commit whose outcome is unknown raises `IncompleteCommitException` and is not retried.
+- Transaction metadata is not supported.
+- Graph types (nodes, relationships, paths) can be returned but not sent as parameters.
+- Requests are sent with a [PSR-18](https://www.php-fig.org/psr/psr-18/) client found through `php-http/discovery`. To use your own client and factories:
+
+```php
+use Laudis\Neo4j\Databags\DriverConfiguration;
+use Laudis\Neo4j\Databags\HttpPsrBindings;
+
+$config = DriverConfiguration::default()->withHttpPsrBindings(
+    new HttpPsrBindings($psr18Client, $psr17RequestFactory, $psr17StreamFactory)
+);
+```
 
 ### Configuration objects
 

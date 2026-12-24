@@ -54,6 +54,7 @@ final class DriverConfiguration
     private ?Neo4jLogger $logger;
     private ?SocketType $socketType;
     private ?MonotonicClock $clock;
+    private ?HttpPsrBindings $httpPsrBindings = null;
 
     /**
      * @param callable():(CacheInterface|null)|CacheInterface|null                       $cache
@@ -399,6 +400,25 @@ final class DriverConfiguration
     {
         $tbr = clone $this;
         $tbr->clock = $clock;
+
+        return $tbr;
+    }
+
+    /**
+     * PSR-18 client and PSR-17 factories used by http:// and https:// drivers.
+     */
+    public function getHttpPsrBindings(): HttpPsrBindings
+    {
+        return $this->httpPsrBindings ??= HttpPsrBindings::default();
+    }
+
+    /**
+     * @psalm-immutable
+     */
+    public function withHttpPsrBindings(?HttpPsrBindings $bindings): self
+    {
+        $tbr = clone $this;
+        $tbr->httpPsrBindings = $bindings;
 
         return $tbr;
     }
