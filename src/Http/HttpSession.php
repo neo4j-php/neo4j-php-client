@@ -67,7 +67,7 @@ final class HttpSession implements SessionInterface
 
         $tbr = [];
         foreach ($statements as $statement) {
-            $tbr[] = $this->runImplicitWithRetry($statement, $config, $this->config->getAccessMode());
+            $tbr[] = $this->runImplicit($statement, $config, $this->config->getAccessMode());
         }
 
         return new CypherList($tbr);
@@ -75,7 +75,7 @@ final class HttpSession implements SessionInterface
 
     public function runStatement(Statement $statement, ?TransactionConfiguration $config = null): SummarizedResult
     {
-        return $this->runImplicitWithRetry($statement, TransactionConfiguration::default()->merge($config), $this->config->getAccessMode());
+        return $this->runImplicit($statement, TransactionConfiguration::default()->merge($config), $this->config->getAccessMode());
     }
 
     public function run(string $statement, iterable $parameters = [], ?TransactionConfiguration $config = null): SummarizedResult
@@ -153,27 +153,9 @@ final class HttpSession implements SessionInterface
         return $this->formatter->format($response, $statement, $this->getDatabase(), $this->connection->getServerInfo(), $start);
     }
 
-    private function runImplicitWithRetry(Statement $statement, TransactionConfiguration $config, ?AccessMode $accessMode): SummarizedResult
-    {
-        $attempts = 0;
-        while (true) {
-            ++$attempts;
-            try {
-                return $this->runImplicit($statement, $config, $accessMode);
-            } catch (Throwable $e) {
-                if ($attempts >= TransactionRetryPolicy::MAX_ATTEMPTS || !TransactionRetryPolicy::isConnectionError($e)) {
-                    throw $e;
-                }
-
-                $this->connection->getLogger()?->log(LogLevel::INFO, 'Retrying Query API statement', ['attempt' => $attempts, 'exception' => $e]);
-                usleep(100_000 * $attempts);
-            }
-        }
-    }
-
     private function startTransaction(TransactionConfiguration $config, ?AccessMode $accessMode): HttpUnmanagedTransaction
     {
-        return new HttpUnmanagedTransaction(
+        $transaction = new HttpUnmanagedTransaction(
             $this->connection,
             $this->formatter,
             $this->getDatabase(),
@@ -182,6 +164,9 @@ final class HttpSession implements SessionInterface
             $this->bookmarkHolder,
             $this->bookmarkTracker,
         );
+        $transaction->begin();
+
+        return $transaction;
     }
 
     /**

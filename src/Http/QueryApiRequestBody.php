@@ -35,7 +35,7 @@ final class QueryApiRequestBody
     }
 
     /**
-     * Body for an implicit query or for the request that begins an explicit transaction.
+     * Body for an implicit query.
      *
      * @param list<string> $bookmarks
      *
@@ -48,8 +48,52 @@ final class QueryApiRequestBody
         array $bookmarks,
         TransactionConfiguration $config,
     ): array {
-        $body = self::statement($codec, $statement);
+        return self::withTransactionSettings(self::statement($codec, $statement), $codec, $accessMode, $bookmarks, $config);
+    }
 
+    /**
+     * Body for beginning an explicit transaction without a statement.
+     *
+     * @param list<string> $bookmarks
+     *
+     * @return array<string, mixed>
+     */
+    public static function begin(
+        TypedJsonCodec $codec,
+        ?AccessMode $accessMode,
+        array $bookmarks,
+        TransactionConfiguration $config,
+    ): array {
+        return self::withTransactionSettings([], $codec, $accessMode, $bookmarks, $config);
+    }
+
+    /**
+     * Body for a statement inside an already open explicit transaction.
+     *
+     * @return array<string, mixed>
+     */
+    public static function statement(TypedJsonCodec $codec, Statement $statement): array
+    {
+        return [
+            'statement' => $statement->getText(),
+            'parameters' => $codec->encodeParameters($statement->getParameters()),
+            'includeCounters' => true,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @param list<string>         $bookmarks
+     *
+     * @return array<string, mixed>
+     */
+    private static function withTransactionSettings(
+        array $body,
+        TypedJsonCodec $codec,
+        ?AccessMode $accessMode,
+        array $bookmarks,
+        TransactionConfiguration $config,
+    ): array {
         if ($bookmarks !== []) {
             $body['bookmarks'] = $bookmarks;
         }
@@ -69,19 +113,5 @@ final class QueryApiRequestBody
         }
 
         return $body;
-    }
-
-    /**
-     * Body for a statement inside an already open explicit transaction.
-     *
-     * @return array<string, mixed>
-     */
-    public static function statement(TypedJsonCodec $codec, Statement $statement): array
-    {
-        return [
-            'statement' => $statement->getText(),
-            'parameters' => $codec->encodeParameters($statement->getParameters()),
-            'includeCounters' => true,
-        ];
     }
 }

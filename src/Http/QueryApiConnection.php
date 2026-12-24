@@ -142,7 +142,7 @@ final class QueryApiConnection
         if ($body !== null) {
             $request = $request
                 ->withBody($this->bindings->getStreamFactory()->createStream(
-                    json_encode($body, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)
+                    json_encode($body === [] ? new stdClass() : $body, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)
                 ));
         }
 

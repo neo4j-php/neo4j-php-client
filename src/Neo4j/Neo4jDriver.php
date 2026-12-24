@@ -33,9 +33,11 @@ use Laudis\Neo4j\Databags\SessionConfiguration;
 use Laudis\Neo4j\Databags\SummarizedResult;
 use Laudis\Neo4j\Enum\AccessMode;
 use Laudis\Neo4j\Exception\ConnectionPoolException;
+use Laudis\Neo4j\Exception\Neo4jException;
 use Laudis\Neo4j\Formatter\SummarizedResultFormatter;
 use Psr\Http\Message\UriInterface;
 use Psr\Log\LogLevel;
+use RuntimeException;
 
 /**
  * Driver for auto client-side routing.
@@ -94,7 +96,9 @@ final class Neo4jDriver implements DriverInterface
         $config ??= SessionConfiguration::default();
         try {
             GeneratorHelper::getReturnFromGenerator($this->pool->acquire($config));
-        } catch (ConnectException|ConnectionPoolException $e) {
+        } catch (Neo4jException $e) {
+            throw $e;
+        } catch (ConnectException|ConnectionPoolException|RuntimeException $e) {
             $this->pool->getLogger()?->log(LogLevel::WARNING, 'Could not connect to server on URI '.$this->parsedUrl->__toString(), ['error' => $e]);
 
             return false;

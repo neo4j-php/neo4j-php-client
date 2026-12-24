@@ -35,8 +35,7 @@ use Throwable;
 /**
  * An explicit transaction over the Query API.
  *
- * The transaction is opened lazily with its first statement, so a transaction without statements never reaches the
- * server. The server closes a transaction as soon as one of its statements fails, so any error terminates it.
+ * The server closes a transaction as soon as one of its statements fails, so any error terminates it.
  */
 final class HttpUnmanagedTransaction implements UnmanagedTransactionInterface
 {
@@ -55,6 +54,37 @@ final class HttpUnmanagedTransaction implements UnmanagedTransactionInterface
     ) {
     }
 
+    public function begin(): void
+    {
+        $this->assertActive('begin');
+        if ($this->transactionId !== null) {
+            return;
+        }
+
+        try {
+            $this->bookmarkTracker->prepareForSend(true);
+            $response = $this->connection->request(
+                'POST',
+                QueryApiConnection::transactionPath($this->database),
+                QueryApiRequestBody::begin(
+                    $this->formatter->getCodec(),
+                    $this->accessMode,
+                    $this->bookmarkHolder->getBookmark()->values(),
+                    $this->config,
+                ),
+            );
+            $this->transactionId = $response->getTransactionId();
+            if ($this->transactionId === null) {
+                throw new TransactionException('The server did not return a transaction id.');
+            }
+            $this->clusterAffinity = $response->clusterAffinity;
+        } catch (Throwable $e) {
+            $this->state = TransactionState::TERMINATED;
+
+            throw $e;
+        }
+    }
+
     public function run(string $statement, iterable $parameters = []): SummarizedResult
     {
         return $this->runStatement(new Statement($statement, $parameters));
@@ -63,39 +93,29 @@ final class HttpUnmanagedTransaction implements UnmanagedTransactionInterface
     public function runStatement(Statement $statement): SummarizedResult
     {
         $this->assertActive('run a query on');
+        $this->begin();
 
         $start = microtime(true);
         try {
-            if ($this->transactionId === null) {
-                $this->bookmarkTracker->prepareForSend(true);
-                $body = QueryApiRequestBody::withSettings(
-                    $this->formatter->getCodec(),
-                    $statement,
-                    $this->accessMode,
-                    $this->bookmarkHolder->getBookmark()->values(),
-                    $this->config,
-                );
-                $response = $this->connection->request('POST', QueryApiConnection::transactionPath($this->database), $body);
-                $this->transactionId = $response->getTransactionId();
-                if ($this->transactionId === null) {
-                    throw new TransactionException('The server did not return a transaction id.');
-                }
-                $this->clusterAffinity = $response->clusterAffinity;
-            } else {
-                $response = $this->connection->request(
-                    'POST',
-                    QueryApiConnection::transactionPath($this->database, $this->transactionId),
-                    QueryApiRequestBody::statement($this->formatter->getCodec(), $statement),
-                    $this->clusterAffinity,
-                );
-            }
+            $response = $this->connection->request(
+                'POST',
+                QueryApiConnection::transactionPath($this->database, $this->transactionId),
+                QueryApiRequestBody::statement($this->formatter->getCodec(), $statement),
+                $this->clusterAffinity,
+            );
         } catch (Throwable $e) {
             $this->state = TransactionState::TERMINATED;
 
             throw $e;
         }
 
-        return $this->formatter->format($response, $statement, $this->database, $this->connection->getServerInfo(), $start);
+        try {
+            return $this->formatter->format($response, $statement, $this->database, $this->connection->getServerInfo(), $start);
+        } catch (Throwable $e) {
+            $this->state = TransactionState::TERMINATED;
+
+            throw $e;
+        }
     }
 
     public function runStatements(iterable $statements): CypherList
@@ -113,6 +133,8 @@ final class HttpUnmanagedTransaction implements UnmanagedTransactionInterface
         $this->assertActive('commit');
 
         $results = $this->runStatements($statements);
+
+        $this->begin();
 
         if ($this->transactionId !== null) {
             try {

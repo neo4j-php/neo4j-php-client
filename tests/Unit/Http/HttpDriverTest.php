@@ -138,7 +138,8 @@ final class HttpDriverTest extends TestCase
 
     public function testExplicitTransaction(): void
     {
-        $this->respond(202, ['data' => ['fields' => [], 'values' => []], 'transaction' => ['id' => 'abc', 'expires' => '']], ['neo4j-cluster-affinity' => 'server-1']);
+        $this->respond(202, ['transaction' => ['id' => 'abc', 'expires' => '']], ['neo4j-cluster-affinity' => 'server-1']);
+        $this->respond(202, ['data' => ['fields' => [], 'values' => []]]);
         $this->respond(202, ['data' => ['fields' => [], 'values' => []]]);
         $this->respond(202, ['bookmarks' => ['bm3']]);
 
@@ -150,27 +151,36 @@ final class HttpDriverTest extends TestCase
 
         self::assertTrue($tsx->isCommitted());
         self::assertSame(['bm3'], $session->getLastBookmark()->values());
-        self::assertSame(['/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/abc', '/db/neo4j/query/v2/tx/abc/commit'], array_map(static fn (RequestInterface $r) => $r->getUri()->getPath(), array_slice($this->requests, 0, 3)));
+        self::assertSame(['/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/abc', '/db/neo4j/query/v2/tx/abc', '/db/neo4j/query/v2/tx/abc/commit'], array_map(static fn (RequestInterface $r) => $r->getUri()->getPath(), array_slice($this->requests, 0, 4)));
         self::assertSame('', $this->request(0)->getHeaderLine('neo4j-cluster-affinity'));
         self::assertSame('server-1', $this->request(1)->getHeaderLine('neo4j-cluster-affinity'));
         self::assertSame('server-1', $this->request(2)->getHeaderLine('neo4j-cluster-affinity'));
+        self::assertSame('server-1', $this->request(3)->getHeaderLine('neo4j-cluster-affinity'));
 
         $this->expectException(TransactionException::class);
         $tsx->run('RETURN 1');
     }
 
-    public function testEmptyTransactionSendsNothing(): void
+    public function testEmptyTransactionBeginsOnTheServer(): void
     {
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['bookmarks' => ['bm-empty']]);
+        $this->respond(202, ['transaction' => ['id' => 'def']]);
+        $this->responses[] = new Response(200);
+
         $session = $this->driver('http://localhost')->createSession();
         $session->beginTransaction()->commit();
         $session->beginTransaction()->rollback();
 
-        self::assertSame([], $this->requests);
+        self::assertSame(['bm-empty'], $session->getLastBookmark()->values());
+        self::assertSame(['POST', 'POST', 'POST', 'DELETE'], array_map(static fn (RequestInterface $r) => $r->getMethod(), $this->requests));
+        self::assertSame(['/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/abc/commit', '/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/def'], array_map(static fn (RequestInterface $r) => $r->getUri()->getPath(), $this->requests));
     }
 
     public function testRollback(): void
     {
-        $this->respond(202, ['data' => ['fields' => [], 'values' => []], 'transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['data' => ['fields' => [], 'values' => []]]);
         $this->responses[] = new Response(200);
 
         $tsx = $this->driver('http://localhost')->createSession()->beginTransaction();
@@ -178,13 +188,14 @@ final class HttpDriverTest extends TestCase
         $tsx->rollback();
 
         self::assertTrue($tsx->isRolledBack());
-        self::assertSame('DELETE', $this->request(1)->getMethod());
-        self::assertSame('/db/neo4j/query/v2/tx/abc', $this->request(1)->getUri()->getPath());
+        self::assertSame('DELETE', $this->request(2)->getMethod());
+        self::assertSame('/db/neo4j/query/v2/tx/abc', $this->request(2)->getUri()->getPath());
     }
 
     public function testFailedStatementTerminatesTransaction(): void
     {
-        $this->respond(202, ['data' => ['fields' => [], 'values' => []], 'transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['data' => ['fields' => [], 'values' => []]]);
         $this->respond(400, ['errors' => [['code' => 'Neo.ClientError.Statement.SyntaxError', 'message' => 'Invalid input']]]);
 
         $tsx = $this->driver('http://localhost')->createSession()->beginTransaction();
@@ -196,13 +207,15 @@ final class HttpDriverTest extends TestCase
 
         self::assertTrue($tsx->isFinished());
         $tsx->rollback();
-        self::assertCount(2, $this->requests);
+        self::assertCount(3, $this->requests);
     }
 
     public function testManagedTransactionRetriesTransientErrors(): void
     {
+        $this->respond(202, ['transaction' => ['id' => 'fail']]);
         $this->respond(400, ['errors' => [['code' => 'Neo.TransientError.Transaction.DeadlockDetected', 'message' => 'Deadlock']]]);
-        $this->respond(202, ['data' => ['fields' => ['x'], 'values' => [[['$type' => 'Integer', '_value' => '7']]]], 'transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['data' => ['fields' => ['x'], 'values' => [[['$type' => 'Integer', '_value' => '7']]]]]);
         $this->respond(202, ['bookmarks' => ['bm4']]);
 
         $value = $this->driver('http://localhost')->createSession()->writeTransaction(
@@ -210,55 +223,61 @@ final class HttpDriverTest extends TestCase
         );
 
         self::assertSame(7, $value);
-        self::assertCount(3, $this->requests);
+        self::assertCount(5, $this->requests);
     }
 
     public function testExecuteQueryUsesManagedTransaction(): void
     {
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
         $this->respond(202, [
             'data' => ['fields' => ['x'], 'values' => [[['$type' => 'Integer', '_value' => '3']]]],
-            'transaction' => ['id' => 'abc'],
         ]);
         $this->respond(202, ['bookmarks' => ['bm5']]);
 
         $result = $this->driver('http://localhost')->createSession()->executeQuery('RETURN 1 + 2 AS x');
 
         self::assertSame(3, $result->first()->get('x'));
-        self::assertSame(['/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/abc/commit'], array_map(static fn (RequestInterface $r) => $r->getUri()->getPath(), $this->requests));
+        self::assertSame(['/db/neo4j/query/v2/tx', '/db/neo4j/query/v2/tx/abc', '/db/neo4j/query/v2/tx/abc/commit'], array_map(static fn (RequestInterface $r) => $r->getUri()->getPath(), $this->requests));
     }
 
     public function testExecuteQueryRetriesTransientErrors(): void
     {
+        $this->respond(202, ['transaction' => ['id' => 'fail']]);
         $this->respond(400, ['errors' => [['code' => 'Neo.TransientError.Transaction.DeadlockDetected', 'message' => 'Deadlock']]]);
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
         $this->respond(202, [
             'data' => ['fields' => ['x'], 'values' => [[['$type' => 'Integer', '_value' => '3']]]],
-            'transaction' => ['id' => 'abc'],
         ]);
         $this->respond(202, ['bookmarks' => []]);
 
         $result = $this->driver('http://localhost')->createSession()->executeQuery('RETURN 3 AS x');
 
         self::assertSame(3, $result->first()->get('x'));
-        self::assertCount(3, $this->requests);
+        self::assertCount(5, $this->requests);
         self::assertSame('/db/neo4j/query/v2/tx', $this->request(0)->getUri()->getPath());
-        self::assertSame('/db/neo4j/query/v2/tx', $this->request(1)->getUri()->getPath());
-        self::assertSame('/db/neo4j/query/v2/tx/abc/commit', $this->request(2)->getUri()->getPath());
+        self::assertSame('/db/neo4j/query/v2/tx/fail', $this->request(1)->getUri()->getPath());
+        self::assertSame('/db/neo4j/query/v2/tx', $this->request(2)->getUri()->getPath());
+        self::assertSame('/db/neo4j/query/v2/tx/abc/commit', $this->request(4)->getUri()->getPath());
     }
 
-    public function testRunRetriesConnectionErrors(): void
+    public function testRunDoesNotRetryConnectionErrors(): void
     {
         $this->networkFailures = 1;
         $this->respond(202, ['data' => ['fields' => ['n'], 'values' => [[['$type' => 'Integer', '_value' => '1']]]]]);
 
-        $result = $this->driver('http://localhost')->createSession()->run('RETURN 1 AS n');
+        try {
+            $this->driver('http://localhost')->createSession()->run('RETURN 1 AS n');
+            self::fail('Expected a connection error');
+        } catch (TestNetworkException) {
+        }
 
-        self::assertSame(1, $result->first()->get('n'));
-        self::assertCount(2, $this->requests);
+        self::assertCount(1, $this->requests);
     }
 
     public function testIncompleteCommitIsNotRetried(): void
     {
-        $this->respond(202, ['data' => ['fields' => [], 'values' => []], 'transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['transaction' => ['id' => 'abc']]);
+        $this->respond(202, ['data' => ['fields' => [], 'values' => []]]);
         $this->failCommit = true;
 
         try {
@@ -269,8 +288,8 @@ final class HttpDriverTest extends TestCase
         } catch (IncompleteCommitException) {
         }
 
-        self::assertCount(2, $this->requests);
-        self::assertSame('/db/neo4j/query/v2/tx/abc/commit', $this->request(1)->getUri()->getPath());
+        self::assertCount(3, $this->requests);
+        self::assertSame('/db/neo4j/query/v2/tx/abc/commit', $this->request(2)->getUri()->getPath());
     }
 
     public function testTransactionMetadataIsRejected(): void

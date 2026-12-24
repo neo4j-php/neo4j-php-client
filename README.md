@@ -427,7 +427,8 @@ $driver = \Laudis\Neo4j\DriverFactory::create('https://user:password@xxxx.databa
 - A commit whose outcome is unknown raises `IncompleteCommitException` and is not retried.
 - Transaction metadata is not supported.
 - Graph types (nodes, relationships, paths) can be returned but not sent as parameters.
-- Requests are sent with a [PSR-18](https://www.php-fig.org/psr/psr-18/) client found through `php-http/discovery`. To use your own client and factories:
+- Auto-commit `run()` sends one request and does not retry, so a lost response cannot apply a write twice.
+- The package installs Buzz and Nyholm PSR-7 as the default HTTP client. Requests can also use another [PSR-18](https://www.php-fig.org/psr/psr-18/) client found through `php-http/discovery`. To use your own client and factories:
 
 ```php
 use Laudis\Neo4j\Databags\DriverConfiguration;
